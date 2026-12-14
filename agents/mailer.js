@@ -1,5 +1,8 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
+
+const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
 
 const IGNORED_EMAIL_PATTERNS = [
   /noreply/i,
@@ -42,21 +45,26 @@ export function extractHrEmail(text = '') {
   return preferred || valid[0];
 }
 
+export function isBrevoConfigured() {
+  const key = process.env.BREVO_API_KEY;
+  return Boolean(key && key.trim() && !key.includes('your_brevo'));
+}
+
+export function getMailerTransportMode() {
+  return isBrevoConfigured() ? 'brevo-https' : 'nodemailer-smtp';
+}
+
 /**
- * Returns true if SMTP credentials and alert recipient are configured.
+ * Returns true if Brevo HTTPS API or SMTP credentials + sender/alert recipient are configured.
  */
 export function isMailerConfigured() {
-  const user = process.env.SMTP_EMAIL;
+  const sender = process.env.SMTP_EMAIL;
   const pass = process.env.SMTP_APP_PASSWORD;
   const to = process.env.ALERT_TO_EMAIL;
-  return Boolean(
-    user &&
-      pass &&
-      to &&
-      !user.includes('your_gmail') &&
-      !pass.includes('your_16_char') &&
-      !to.includes('your_alert_recipient')
-  );
+  const hasSender = Boolean(sender && !sender.includes('your_gmail'));
+  const hasRecipient = Boolean(to && !to.includes('your_alert_recipient'));
+  const hasAuth = isBrevoConfigured() || Boolean(pass && !pass.includes('your_16_char'));
+  return hasSender && hasRecipient && hasAuth;
 }
 
 function createTransporter() {
@@ -92,6 +100,86 @@ function getAppBaseUrl(overrideUrl = '') {
 }
 
 /**
+ * Sends email via Brevo HTTPS API (port 443, Render-safe) if BREVO_API_KEY is present,
+ * falling back to nodemailer SMTP when running locally.
+ */
+async function sendMailMessage({
+  fromName = 'Job Hunter Agent',
+  to,
+  replyTo,
+  subject,
+  html,
+  text,
+  attachments = [],
+}) {
+  const senderEmail = process.env.SMTP_EMAIL;
+  if (!senderEmail || senderEmail.includes('your_gmail')) {
+    throw new Error('SMTP_EMAIL sender address is missing or unconfigured in .env.');
+  }
+
+  if (isBrevoConfigured()) {
+    const payload = {
+      sender: { name: fromName, email: senderEmail },
+      to: [{ email: to }],
+      subject,
+    };
+    if (replyTo) {
+      payload.replyTo = { email: replyTo };
+    }
+    if (html) payload.htmlContent = html;
+    if (text) payload.textContent = text;
+
+    if (attachments.length) {
+      payload.attachment = await Promise.all(
+        attachments.map(async (att) => {
+          const buf = await fs.readFile(path.resolve(att.path));
+          return {
+            name: att.filename || path.basename(att.path),
+            content: buf.toString('base64'),
+          };
+        })
+      );
+    }
+
+    const res = await fetch(BREVO_API_URL, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'api-key': process.env.BREVO_API_KEY.trim(),
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(`Brevo API error (${res.status}): ${data.message || JSON.stringify(data)}`);
+    }
+
+    return {
+      messageId: data.messageId || `brevo-${Date.now()}`,
+      transport: 'brevo-https',
+    };
+  }
+
+  const transporter = createTransporter();
+  const info = await transporter.sendMail({
+    from: `"${fromName}" <${senderEmail}>`,
+    replyTo,
+    to,
+    subject,
+    html,
+    text,
+    attachments,
+  });
+
+  return {
+    messageId: info.messageId,
+    transport: 'nodemailer-smtp',
+  };
+}
+
+/**
  * Sends an HTML email alert for newly discovered eligible jobs with one-click
  * "Yes, Tailor Resume & Apply" approval buttons.
  */
@@ -109,7 +197,6 @@ export async function sendNewJobsAlertEmail({
     throw new Error('APPROVAL_SECRET must be configured in .env before sending approval links.');
   }
 
-  const transporter = createTransporter();
   const cleanBase = getAppBaseUrl(baseUrl);
 
   const sortedJobs = [...jobs].sort((a, b) => {
@@ -216,8 +303,8 @@ export async function sendNewJobsAlertEmail({
       </div>
     </div>`;
 
-  const info = await transporter.sendMail({
-    from: `"Job Hunter Agent" <${process.env.SMTP_EMAIL}>`,
+  const info = await sendMailMessage({
+    fromName: 'Job Hunter Agent',
     to,
     subject,
     html,
@@ -225,6 +312,7 @@ export async function sendNewJobsAlertEmail({
 
   return {
     messageId: info.messageId,
+    transport: info.transport,
     to,
     jobCount: sortedJobs.length,
   };
@@ -246,7 +334,6 @@ export async function sendHeartbeatEmail({
     throw new Error('ALERT_TO_EMAIL is missing or unconfigured in .env.');
   }
 
-  const transporter = createTransporter();
   const cleanBase = getAppBaseUrl(baseUrl);
   const formattedTime = new Date(scanAt).toLocaleString();
   const formattedNext = nextScanAt ? new Date(nextScanAt).toLocaleString() : 'Next scheduled hour';
@@ -267,8 +354,8 @@ export async function sendHeartbeatEmail({
       </div>
     </div>`;
 
-  const info = await transporter.sendMail({
-    from: `"Job Hunter Agent" <${process.env.SMTP_EMAIL}>`,
+  const info = await sendMailMessage({
+    fromName: 'Job Hunter Agent',
     to,
     subject: 'Job Hunter Hourly Update: No new jobs for this hour',
     html,
@@ -276,6 +363,7 @@ export async function sendHeartbeatEmail({
 
   return {
     messageId: info.messageId,
+    transport: info.transport,
     to,
     heartbeat: true,
     scanAt,
@@ -287,7 +375,6 @@ export async function sendHeartbeatEmail({
  * with the tailored 1-page PDF resume attached.
  */
 export async function sendColdApplicationEmail({ toEmail, job, profile, pdfPath, tailoredSummary }) {
-  const transporter = createTransporter();
   const fileName = path.basename(pdfPath);
 
   const subject = `Application for ${job.title} — ${profile.name} (${profile.education?.degree || 'B.Tech CSE'} ${profile.education?.graduationYear || 2027})`;
@@ -314,8 +401,8 @@ export async function sendColdApplicationEmail({ toEmail, job, profile, pdfPath,
     .filter((line) => line !== undefined)
     .join('\n');
 
-  const info = await transporter.sendMail({
-    from: `"${profile.name}" <${process.env.SMTP_EMAIL}>`,
+  const info = await sendMailMessage({
+    fromName: profile.name,
     replyTo: profile.email || process.env.SMTP_EMAIL,
     to: toEmail,
     subject,
@@ -331,6 +418,7 @@ export async function sendColdApplicationEmail({ toEmail, job, profile, pdfPath,
 
   return {
     messageId: info.messageId,
+    transport: info.transport,
     toEmail,
     fileName,
   };

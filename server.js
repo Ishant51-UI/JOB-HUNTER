@@ -30,6 +30,7 @@ import {
 import {
   extractHrEmail,
   isMailerConfigured,
+  getMailerTransportMode,
   sendNewJobsAlertEmail,
   sendHeartbeatEmail,
   sendColdApplicationEmail,
@@ -153,10 +154,12 @@ function computeNextScanIso(schedule, fromDate = new Date()) {
   return next.toISOString();
 }
 
+const SCAN_LOCK_TTL_MS = 3 * 60 * 1000;
+
 const cronState = {
   active: false,
   schedule: CRON_SCHEDULE,
-  inProgress: false,
+  scanStartedAt: null,
   lastScanAt: null,
   nextScanAt: computeNextScanIso(CRON_SCHEDULE),
   lastTriggerType: null,
@@ -166,13 +169,24 @@ const cronState = {
   lastError: null,
 };
 
+function isScanLockActive() {
+  if (!cronState.scanStartedAt) return false;
+  const elapsed = Date.now() - Number(cronState.scanStartedAt);
+  if (elapsed >= SCAN_LOCK_TTL_MS || Number.isNaN(elapsed)) {
+    console.warn(`[Cron] Scan lock auto-expired after ${Math.round(elapsed / 1000)}s; resetting.`);
+    cronState.scanStartedAt = null;
+    return false;
+  }
+  return true;
+}
+
 async function loadCronStatus() {
   try {
     const raw = await fs.readFile(CRON_STATUS_PATH, 'utf-8');
     const saved = JSON.parse(raw);
     Object.assign(cronState, saved, {
       schedule: CRON_SCHEDULE,
-      inProgress: false,
+      scanStartedAt: null,
     });
   } catch {
     // No prior cron_status.json yet
@@ -381,17 +395,20 @@ async function runJobScanPipeline({
  * and the dashboard "Run Scan Now" button. Logs timestamps to console & data/cron_status.json.
  */
 async function executeScheduledScan(triggerType = 'cron') {
-  if (cronState.inProgress) {
+  if (isScanLockActive()) {
     throw new Error('A scheduled or manual scan is already in progress.');
   }
 
-  const startedAt = new Date().toISOString();
-  cronState.inProgress = true;
+  const startedAtMs = Date.now();
+  const startedAtIso = new Date(startedAtMs).toISOString();
+  cronState.scanStartedAt = startedAtMs;
   cronState.lastTriggerType = triggerType;
   cronState.lastError = null;
   await saveCronStatus();
 
-  console.log(`[Cron][${triggerType.toUpperCase()}] Triggered at ${startedAt} (schedule="${CRON_SCHEDULE}")`);
+  console.log(
+    `[Cron][${triggerType.toUpperCase()}] Triggered at ${startedAtIso} (schedule="${CRON_SCHEDULE}")`
+  );
 
   try {
     const result = await runJobScanPipeline({
@@ -417,17 +434,20 @@ async function executeScheduledScan(triggerType = 'cron') {
     cronState.lastNewEligibleCount = result.eligibleAddedCount || 0;
     cronState.lastEmailSent = Boolean(result.emailResult);
     cronState.lastError = null;
-    await saveCronStatus();
-
-    return { ...result, cron: { ...cronState } };
+    return {
+      ...result,
+      cron: {
+        ...cronState,
+        inProgress: false,
+      },
+    };
   } catch (err) {
     cronState.lastScanAt = new Date().toISOString();
     cronState.nextScanAt = computeNextScanIso(CRON_SCHEDULE);
     cronState.lastError = err.message;
-    await saveCronStatus();
     throw err;
   } finally {
-    cronState.inProgress = false;
+    cronState.scanStartedAt = null;
     await saveCronStatus().catch(() => {});
   }
 }
@@ -545,8 +565,12 @@ app.get('/api/health', (_req, res) => {
     geminiConfigured: isGeminiConfigured(),
     geminiModel: getGeminiModel(),
     mailerConfigured: isMailerConfigured(),
+    mailerTransport: getMailerTransportMode(),
     appBaseUrl: APP_BASE_URL,
-    cron: { ...cronState },
+    cron: {
+      ...cronState,
+      inProgress: isScanLockActive(),
+    },
     port: PORT,
   });
 });

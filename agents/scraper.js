@@ -1,8 +1,45 @@
 import crypto from 'node:crypto';
-import { launchChromium, getPersistentChromiumContext } from './browserHelper.js';
+import * as cheerio from 'cheerio';
+import {
+  launchChromium,
+  getPersistentChromiumContext,
+  isCloudEnvironment,
+} from './browserHelper.js';
 
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+async function fetchPageHtml(url, timeoutMs = 15000) {
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': DEFAULT_USER_AGENT,
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'en-IN,en-US;q=0.9,en;q=0.8',
+      'Cache-Control': 'no-cache',
+    },
+    redirect: 'follow',
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} for ${url}`);
+  }
+  return await res.text();
+}
+
+async function fetchJsonSafe(url, timeoutMs = 10000) {
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': DEFAULT_USER_AGENT,
+      Accept: 'application/json',
+    },
+    redirect: 'follow',
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} for ${url}`);
+  }
+  return await res.json();
+}
 
 const SEMI_TECH_PATTERNS = [
   /forward\s+deployed/i,
@@ -694,6 +731,163 @@ async function extractJobFromPage(page, url) {
   };
 }
 
+function parseGenericJobFromHtml(html, url) {
+  const $ = cheerio.load(html);
+  const pickText = (selectors) => {
+    for (const sel of selectors) {
+      const txt = $(sel).first().text().replace(/\s+/g, ' ').trim();
+      if (txt) return txt;
+    }
+    return '';
+  };
+
+  let jsonLdJob = null;
+  $('script[type="application/ld+json"]').each((_idx, el) => {
+    if (jsonLdJob) return;
+    try {
+      const parsed = JSON.parse($(el).text() || '{}');
+      const nodes = Array.isArray(parsed)
+        ? parsed
+        : parsed['@graph']
+          ? parsed['@graph']
+          : [parsed];
+      for (const node of nodes) {
+        if (
+          node &&
+          (node['@type'] === 'JobPosting' ||
+            (Array.isArray(node['@type']) && node['@type'].includes('JobPosting')))
+        ) {
+          jsonLdJob = node;
+          break;
+        }
+      }
+    } catch {
+      // Ignore malformed JSON-LD
+    }
+  });
+
+  let title =
+    pickText([
+      'h1.app-title',
+      'h1[data-testid="job-title"]',
+      '.posting-headline h2',
+      'h1.job-title',
+      '.profile_on_detail',
+      'h1.entry-title',
+      'h1',
+    ]) ||
+    $('meta[property="og:title"]').attr('content') ||
+    $('title').text() ||
+    '';
+
+  let company =
+    pickText([
+      '.company-name',
+      '.company_name',
+      '[data-testid="company-name"]',
+      '.posting-categories .company',
+      '.topcard__org-name-link',
+      '[class*="companyName"]',
+    ]) ||
+    $('meta[property="og:site_name"]').attr('content') ||
+    '';
+
+  let location = pickText([
+    '.location',
+    '.location_link',
+    '[data-testid="location"]',
+    '.posting-categories .location',
+    '.topcard__flavor--bullet',
+    '[class*="location"]',
+  ]);
+
+  let applyUrl = '';
+  $('a[href]').each((_idx, el) => {
+    if (applyUrl) return;
+    const txt = $(el).text().replace(/\s+/g, ' ').trim().toLowerCase();
+    const href = $(el).attr('href') || '';
+    if (
+      href.toLowerCase().includes('joinsuperset.com') ||
+      txt === 'apply' ||
+      txt === 'apply now' ||
+      txt.includes('apply here') ||
+      txt.includes('apply link') ||
+      txt.includes('registration link') ||
+      txt.includes('apply for this job') ||
+      txt.includes('apply on company site')
+    ) {
+      try {
+        applyUrl = new URL(href, url).toString();
+      } catch {
+        applyUrl = href;
+      }
+    }
+  });
+
+  const mainClone = $(
+    '#content, .internship_details, .detail_view, .entry-content, .post-content, .job-description, [data-testid="job-description"], .posting-page, main, article'
+  )
+    .first()
+    .clone();
+  const rootEl = mainClone.length ? mainClone : $('body').clone();
+  rootEl.find('script, style, noscript, nav, footer, header, svg, button').remove();
+  let description = rootEl.text().replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+
+  if (jsonLdJob) {
+    if (jsonLdJob.title) title = String(jsonLdJob.title).trim();
+    if (jsonLdJob.hiringOrganization?.name) {
+      company = String(jsonLdJob.hiringOrganization.name).trim();
+    }
+    if (jsonLdJob.jobLocation) {
+      const locObj = Array.isArray(jsonLdJob.jobLocation)
+        ? jsonLdJob.jobLocation[0]
+        : jsonLdJob.jobLocation;
+      const addr = locObj?.address;
+      if (typeof addr === 'string') location = addr;
+      else if (addr && typeof addr === 'object') {
+        location = [addr.addressLocality, addr.addressRegion, addr.addressCountry]
+          .filter(Boolean)
+          .join(', ');
+      }
+    }
+    if (jsonLdJob.description) {
+      const ldDesc = htmlToPlainText(jsonLdJob.description);
+      if (ldDesc.length > 120) description = ldDesc;
+    }
+  }
+
+  let hostname = '';
+  try {
+    hostname = new URL(url).hostname;
+  } catch {
+    hostname = '';
+  }
+  if (!company) {
+    company =
+      extractCompanyFromOffCampusTitle(title) ||
+      hostname.replace(/^www\./, '').split('.')[0] ||
+      'Unknown Company';
+  }
+
+  const cleanDescription = description.slice(0, 14000);
+  const cleanTitle = (title || 'Untitled Role').replace(/\s+/g, ' ').trim();
+  const cleanLocation = (location || 'Not specified').replace(/\s+/g, ' ').trim();
+
+  return {
+    id: makeJobId(`${url}::${cleanTitle}`),
+    title: cleanTitle,
+    company: company.replace(/\s+/g, ' ').trim(),
+    location: cleanLocation,
+    batchEligibility: extractBatchEligibility(`${cleanTitle}\n${cleanDescription}`),
+    deadline: extractDeadline(cleanDescription),
+    roleType: classifyRoleTypeHeuristic(cleanTitle, cleanDescription),
+    applyUrl: applyUrl || url,
+    sourceUrl: url,
+    description: cleanDescription,
+    scrapedAt: new Date().toISOString(),
+  };
+}
+
 export async function scrapeJobUrl(url, externalBrowser = null) {
   let parsedUrl;
   try {
@@ -703,6 +897,11 @@ export async function scrapeJobUrl(url, externalBrowser = null) {
     }
   } catch (err) {
     throw new Error(`Invalid job URL "${url}": ${err.message}`);
+  }
+
+  if (isCloudEnvironment()) {
+    const html = await fetchPageHtml(parsedUrl.toString(), 20000);
+    return parseGenericJobFromHtml(html, parsedUrl.toString());
   }
 
   const ownsBrowser = !externalBrowser;
@@ -732,9 +931,71 @@ export async function scrapeJobUrl(url, externalBrowser = null) {
   }
 }
 
+function parseOffCampusLinksHtml(html, boardOrigin) {
+  const $ = cheerio.load(html);
+  const seen = new Set();
+  const out = [];
+  $('article h2 a, article h3 a, .entry-title a, .post-title a, h2.title a, h3 a').each((_idx, el) => {
+    const href = $(el).attr('href') || '';
+    const title = $(el).text().replace(/\s+/g, ' ').trim();
+    if (!href || !title || title.length < 10 || seen.has(href)) return;
+    if (!href.startsWith('http') || href.includes('#')) return;
+    if (/privacy|contact|about|disclaimer|terms|category|tag\//i.test(href)) return;
+    seen.add(href);
+    out.push({ title, href, origin: boardOrigin });
+  });
+  return out.slice(0, 14);
+}
+
+function parseDorkLinksHtml(html, originLabel) {
+  const $ = cheerio.load(html);
+  const out = [];
+  $('a.result__a').each((_idx, el) => {
+    const href = $(el).attr('href') || '';
+    const title = $(el).text().replace(/\s+/g, ' ').trim();
+    if (href && title) {
+      out.push({ title, href, origin: originLabel });
+    }
+  });
+  return out;
+}
+
+function parseOffCampusDetailHtml(html) {
+  const $ = cheerio.load(html);
+  const contentEl = $('.entry-content, .post-content, article, main').first();
+  const root = contentEl.length ? contentEl : $('body');
+  const clone = root.clone();
+  clone.find('script, style, noscript, nav, footer, ins, .ads').remove();
+  const text = clone.text().replace(/\s+/g, ' ').trim();
+
+  let supersetHref = '';
+  let careerHref = '';
+  root.find('a[href]').each((_idx, el) => {
+    const aHref = $(el).attr('href') || '';
+    const aText = $(el).text().replace(/\s+/g, ' ').trim();
+    if (!supersetHref && /joinsuperset\.com/i.test(aHref)) {
+      supersetHref = aHref;
+    }
+    if (
+      !careerHref &&
+      /apply\s*(here|now|link|online)?|register|official\s*link|career/i.test(aText) &&
+      !/onlinestudy4u|offcampusjobs4u|freshersvoice|whatsapp|telegram|youtube|instagram/i.test(aHref)
+    ) {
+      careerHref = aHref;
+    }
+  });
+
+  return {
+    text,
+    applyUrl: supersetHref || careerHref || '',
+    isSuperset: Boolean(supersetHref),
+  };
+}
+
 /**
  * Dedicated Off-Campus & Superset Hiring scraper for Indian aggregator boards
  * (onlinestudy4u.in, offcampusjobs4u.com, freshersvoice.com) + Superset discovery queries.
+ * Uses lightweight fetch() + cheerio when page/context is null (cloud/Render mode).
  */
 async function fetchOffCampusAndSupersetJobs(browser, context, page, query, limit) {
   const candidateLinks = [];
@@ -743,29 +1004,16 @@ async function fetchOffCampusAndSupersetJobs(browser, context, page, query, limi
   // 1. Scrape Indian off-campus aggregator blogs
   for (const board of OFF_CAMPUS_AGGREGATOR_URLS) {
     try {
-      await page.goto(board.url, { waitUntil: 'domcontentloaded', timeout: 18000 });
-      await page.waitForTimeout(1000);
+      let html = '';
+      if (page) {
+        await page.goto(board.url, { waitUntil: 'domcontentloaded', timeout: 18000 });
+        await page.waitForTimeout(1000);
+        html = await page.content();
+      } else {
+        html = await fetchPageHtml(board.url, 15000);
+      }
 
-      const links = await page.evaluate((boardOrigin) => {
-        const anchors = Array.from(
-          document.querySelectorAll(
-            'article h2 a, article h3 a, .entry-title a, .post-title a, h2.title a, h3 a'
-          )
-        );
-        const seen = new Set();
-        const out = [];
-        for (const a of anchors) {
-          const href = a.href || '';
-          const title = (a.textContent || '').replace(/\s+/g, ' ').trim();
-          if (!href || !title || title.length < 10 || seen.has(href)) continue;
-          if (!href.startsWith('http') || href.includes('#')) continue;
-          if (/privacy|contact|about|disclaimer|terms|category|tag\//i.test(href)) continue;
-          seen.add(href);
-          out.push({ title, href, origin: boardOrigin });
-        }
-        return out.slice(0, 14);
-      }, board.name);
-
+      const links = parseOffCampusLinksHtml(html, board.name);
       rawCount += links.length;
       for (const item of links) {
         if (NON_TECH_TITLE_PATTERNS.some((re) => re.test(item.title))) continue;
@@ -785,19 +1033,15 @@ async function fetchOffCampusAndSupersetJobs(browser, context, page, query, limi
   // 2. Discover direct Superset & off-campus URLs via DuckDuckGo HTML
   for (const dork of SUPERSET_DORK_QUERIES) {
     try {
-      await page.goto(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(dork)}`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 15000,
-      });
-      const dorkLinks = await page.evaluate(() => {
-        return Array.from(document.querySelectorAll('a.result__a'))
-          .map((a) => ({
-            title: (a.textContent || '').replace(/\s+/g, ' ').trim(),
-            href: a.href || '',
-            origin: 'Superset Discovery',
-          }))
-          .filter((item) => item.href && item.title);
-      });
+      const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(dork)}`;
+      let html = '';
+      if (page) {
+        await page.goto(ddgUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+        html = await page.content();
+      } else {
+        html = await fetchPageHtml(ddgUrl, 12000);
+      }
+      const dorkLinks = parseDorkLinksHtml(html, 'Superset Discovery');
       rawCount += dorkLinks.length;
       for (const item of dorkLinks.slice(0, 6)) {
         if (
@@ -821,43 +1065,22 @@ async function fetchOffCampusAndSupersetJobs(browser, context, page, query, limi
   }
 
   const results = [];
-  const detailPage = await context.newPage();
+  const detailPage = context ? await context.newPage() : null;
 
   try {
     for (const item of dedupedLinks.slice(0, Math.min(limit * 2, 12))) {
       if (results.length >= limit) break;
       try {
-        await detailPage.goto(item.href, { waitUntil: 'domcontentloaded', timeout: 15000 });
-        await detailPage.waitForTimeout(800);
+        let html = '';
+        if (detailPage) {
+          await detailPage.goto(item.href, { waitUntil: 'domcontentloaded', timeout: 15000 });
+          await detailPage.waitForTimeout(800);
+          html = await detailPage.content();
+        } else {
+          html = await fetchPageHtml(item.href, 12000);
+        }
 
-        const extracted = await detailPage.evaluate(() => {
-          const contentEl =
-            document.querySelector('.entry-content, .post-content, article, main') || document.body;
-          const clone = contentEl.cloneNode(true);
-          clone.querySelectorAll('script, style, noscript, nav, footer, ins, .ads').forEach((e) => e.remove());
-          const text = (clone.innerText || '').trim();
-
-          const anchors = Array.from(contentEl.querySelectorAll('a[href]')).map((a) => ({
-            text: (a.textContent || '').replace(/\s+/g, ' ').trim(),
-            href: a.href || '',
-          }));
-
-          const supersetLink = anchors.find((a) => /joinsuperset\.com/i.test(a.href));
-          const careerLink = anchors.find(
-            (a) =>
-              /apply\s*(here|now|link|online)?|register|official\s*link|career/i.test(a.text) &&
-              !/onlinestudy4u|offcampusjobs4u|freshersvoice|whatsapp|telegram|youtube|instagram/i.test(
-                a.href
-              )
-          );
-
-          return {
-            text,
-            applyUrl: supersetLink?.href || careerLink?.href || '',
-            isSuperset: Boolean(supersetLink),
-          };
-        });
-
+        const extracted = parseOffCampusDetailHtml(html);
         const desc = extracted.text || item.title;
         if (scoreTechJob({ title: item.title, description: desc }, query) <= 0) continue;
 
@@ -891,7 +1114,9 @@ async function fetchOffCampusAndSupersetJobs(browser, context, page, query, limi
       }
     }
   } finally {
-    await detailPage.close().catch(() => {});
+    if (detailPage) {
+      await detailPage.close().catch(() => {});
+    }
   }
 
   console.log(
@@ -900,79 +1125,114 @@ async function fetchOffCampusAndSupersetJobs(browser, context, page, query, limi
   return { jobs: results, rawCount };
 }
 
+function parseInternshalaCardsHtml(html) {
+  const $ = cheerio.load(html);
+  const out = [];
+  $('.individual_internship, [id^="individual_internship_"]').each((_idx, el) => {
+    const card = $(el);
+    const titleEl = card
+      .find('h3.job-internship-name a, .job-internship-name, h3 a, .profile a')
+      .first();
+    const rawTitle = (titleEl.text() || card.find('h3').first().text() || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const company = card
+      .find('.company-name, p.company-name, .company_name, .heading_6.company_name')
+      .first()
+      .text()
+      .replace(/\bActively hiring\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const location = card
+      .find('.locations span a, .location_link, #location_names a, .locations a')
+      .map((_i, locEl) => $(locEl).text().trim())
+      .get()
+      .filter(Boolean)
+      .join(', ');
+    const stipend = card
+      .find('.stipend, span.stipend, [class*="stipend"], .salary')
+      .first()
+      .text()
+      .replace(/\s+/g, ' ')
+      .trim();
+    const linkEl = card
+      .find(
+        'a.view_detail_button, h3.job-internship-name a, h3 a, a[href*="/internship/detail/"], a[href*="/job/detail/"]'
+      )
+      .first();
+    const href = linkEl.attr('href') || card.attr('data-href') || '';
+    const fullHref = href.startsWith('http')
+      ? href
+      : href.startsWith('/')
+        ? `https://internshala.com${href}`
+        : '';
+    if (!rawTitle || !fullHref) return;
+
+    const cardText = card.text().replace(/\s+/g, ' ').trim();
+    const hasPpoBadge = /job\s+offer|ppo|pre[-\s]?placement/i.test(cardText);
+    const title =
+      fullHref.includes('/internship/') && !/\bintern/i.test(rawTitle)
+        ? `${rawTitle} Intern`
+        : rawTitle;
+    const snippet = (
+      card
+        .find('.about_job .text, .internship_other_details_container, .other_details_container')
+        .first()
+        .text() || cardText
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    out.push({ title, company, location, stipend, hasPpoBadge, applyUrl: fullHref, snippet });
+  });
+  return out;
+}
+
+function parseInternshalaDetailHtml(html) {
+  const $ = cheerio.load(html);
+  const rawText = $('.internship_details, #internship_details, .detail_view')
+    .first()
+    .text()
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const skills = $('.round_tabs, .skill-tag')
+    .map((_i, el) => $(el).text().trim())
+    .get()
+    .filter(Boolean);
+  const stipendText = $('.stipend_container .item_body, .stipend')
+    .first()
+    .text()
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { rawText, skills, stipendText };
+}
+
 /**
  * Scrapes Internshala's public internship and fresher job pages (India-only).
- * Preserves unpaid and low-stipend openings.
+ * Uses lightweight fetch() + cheerio on cloud/Render and Playwright locally.
  */
 async function fetchInternshalaJobs(context, page, query, limit) {
   const rawCards = [];
 
   for (const boardUrl of INTERNSHALA_URLS) {
     try {
-      await page.goto(boardUrl, { waitUntil: 'domcontentloaded', timeout: 25000 });
-      await page.waitForTimeout(1500);
-      await page.keyboard.press('Escape').catch(() => {});
-      await page
-        .evaluate(() => {
-          document.querySelector('#close_popup, .modal_close, #no_thanks')?.click?.();
-        })
-        .catch(() => {});
-
-      const cards = await page.evaluate(() => {
-        const nodes = Array.from(
-          document.querySelectorAll('.individual_internship, [id^="individual_internship_"]')
-        );
-        return nodes
-          .map((card) => {
-            const titleEl =
-              card.querySelector('h3.job-internship-name a, .job-internship-name, h3 a, .profile a') ||
-              card.querySelector('h3');
-            const companyEl = card.querySelector(
-              '.company-name, p.company-name, .company_name, .heading_6.company_name'
-            );
-            const locEls = Array.from(
-              card.querySelectorAll('.locations span a, .location_link, #location_names a, .locations a')
-            );
-            const stipendEl = card.querySelector('.stipend, span.stipend, [class*="stipend"], .salary');
-            const linkEl =
-              card.querySelector('a.view_detail_button, h3.job-internship-name a, h3 a') ||
-              card.querySelector('a[href*="/internship/detail/"], a[href*="/job/detail/"]');
-            const snippetEl = card.querySelector(
-              '.about_job .text, .internship_other_details_container, .other_details_container'
-            );
-
-            const rawTitle = (titleEl?.textContent || '').replace(/\s+/g, ' ').trim();
-            const company = (companyEl?.textContent || '')
-              .replace(/\bActively hiring\b/gi, '')
-              .replace(/\s+/g, ' ')
-              .trim();
-            const location = locEls
-              .map((el) => (el.textContent || '').trim())
-              .filter(Boolean)
-              .join(', ');
-            const stipend = (stipendEl?.textContent || '').replace(/\s+/g, ' ').trim();
-            const cardText = (card.innerText || '').replace(/\s+/g, ' ').trim();
-            const hasPpoBadge = /job\s+offer|ppo|pre[-\s]?placement/i.test(cardText);
-            const href = linkEl?.href || card.getAttribute('data-href') || '';
-            const fullHref = href.startsWith('http')
-              ? href
-              : href.startsWith('/')
-                ? `https://internshala.com${href}`
-                : '';
-            const title =
-              fullHref.includes('/internship/') && !/\bintern/i.test(rawTitle)
-                ? `${rawTitle} Intern`
-                : rawTitle;
-            const snippet = (snippetEl?.textContent || cardText)
-              .replace(/\s+/g, ' ')
-              .trim();
-
-            return { title, company, location, stipend, hasPpoBadge, applyUrl: fullHref, snippet };
+      let html = '';
+      if (page) {
+        await page.goto(boardUrl, { waitUntil: 'domcontentloaded', timeout: 25000 });
+        await page.waitForTimeout(1500);
+        await page.keyboard.press('Escape').catch(() => {});
+        await page
+          .evaluate(() => {
+            document.querySelector('#close_popup, .modal_close, #no_thanks')?.click?.();
           })
-          .filter((c) => c.title && c.applyUrl);
-      });
+          .catch(() => {});
+        html = await page.content();
+      } else {
+        html = await fetchPageHtml(boardUrl, 15000);
+      }
 
-      rawCards.push(...cards);
+      rawCards.push(...parseInternshalaCardsHtml(html));
     } catch (err) {
       console.warn(`[Scraper][Internshala] Failed loading ${boardUrl}: ${err.message}`);
     }
@@ -1000,7 +1260,7 @@ async function fetchInternshalaJobs(context, page, query, limit) {
 
   const selected = techCards.slice(0, limit);
   const results = [];
-  const detailPage = await context.newPage();
+  const detailPage = context ? await context.newPage() : null;
 
   try {
     for (const card of selected) {
@@ -1015,24 +1275,16 @@ async function fetchInternshalaJobs(context, page, query, limit) {
         .join('\n');
 
       try {
-        await detailPage.goto(card.applyUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
-        await detailPage.waitForTimeout(800);
-        const detailData = await detailPage.evaluate(() => {
-          const descContainer = document.querySelector(
-            '.internship_details, #internship_details, .detail_view, .section_heading ~ .text-container'
-          );
-          const skills = Array.from(document.querySelectorAll('.round_tabs, .skill-tag'))
-            .map((el) => (el.textContent || '').trim())
-            .filter(Boolean);
-          const stipendText = (
-            document.querySelector('.stipend_container .item_body, .stipend')?.textContent || ''
-          )
-            .replace(/\s+/g, ' ')
-            .trim();
-          const rawText = (descContainer?.innerText || '').trim();
-          return { rawText, skills, stipendText };
-        });
+        let detailHtml = '';
+        if (detailPage) {
+          await detailPage.goto(card.applyUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+          await detailPage.waitForTimeout(800);
+          detailHtml = await detailPage.content();
+        } else {
+          detailHtml = await fetchPageHtml(card.applyUrl, 12000);
+        }
 
+        const detailData = parseInternshalaDetailHtml(detailHtml);
         if (detailData.rawText && detailData.rawText.length > 80) {
           fullDescription = [
             card.stipend || detailData.stipendText
@@ -1075,7 +1327,9 @@ async function fetchInternshalaJobs(context, page, query, limit) {
       });
     }
   } finally {
-    await detailPage.close().catch(() => {});
+    if (detailPage) {
+      await detailPage.close().catch(() => {});
+    }
   }
 
   console.log(
@@ -1084,8 +1338,52 @@ async function fetchInternshalaJobs(context, page, query, limit) {
   return { jobs: results, rawCount: dedupedCards.length };
 }
 
+function parseCutshortHtml(html) {
+  const $ = cheerio.load(html);
+  const seen = new Set();
+  const out = [];
+  $('a[href*="/job/"]').each((_idx, el) => {
+    const rawHref = $(el).attr('href') || '';
+    const href = rawHref.startsWith('http')
+      ? rawHref
+      : rawHref.startsWith('/')
+        ? `https://cutshort.io${rawHref}`
+        : '';
+    if (!href || seen.has(href)) return;
+    seen.add(href);
+    const title = $(el).text().replace(/\s+/g, ' ').trim();
+    if (!title || title.length < 4) return;
+    const cardText = $(el).closest('div[class*="Card"], article, section, div').text().replace(/\s+/g, ' ').trim() || title;
+    out.push({
+      title,
+      company: 'Startup on Cutshort',
+      location: /noida|gurugram|gurgaon|delhi|ncr/i.test(cardText) ? 'Delhi NCR, India' : 'India',
+      applyUrl: href,
+      snippet: cardText,
+    });
+  });
+  return out;
+}
+
+function parseLinkedInCardsHtml(html) {
+  const $ = cheerio.load(html);
+  const out = [];
+  $('li, .base-card').each((_idx, el) => {
+    const card = $(el);
+    const title = card.find('.base-search-card__title, h3').first().text().replace(/\s+/g, ' ').trim();
+    const company = card.find('.base-search-card__subtitle, h4').first().text().replace(/\s+/g, ' ').trim();
+    const location = card.find('.job-search-card__location').first().text().replace(/\s+/g, ' ').trim();
+    const applyUrl = card.find('a.base-card__full-link, a[href*="/jobs/view/"]').first().attr('href') || '';
+    if (title && applyUrl) {
+      out.push({ title, company, location, applyUrl });
+    }
+  });
+  return out;
+}
+
 /**
  * Fetches India-only listings from Cutshort, India Greenhouse/Lever boards, and LinkedIn India.
+ * Uses fetch() + cheerio / JSON fetch on cloud/Render and Playwright locally.
  */
 async function fetchIndiaTechBoards(browser, context, page, query, limit, location = '') {
   const results = [];
@@ -1095,29 +1393,16 @@ async function fetchIndiaTechBoards(browser, context, page, query, limit, locati
   for (const url of CUTSHORT_INDIA_URLS) {
     if (results.length >= limit) break;
     try {
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 15000 });
-      await page.waitForTimeout(1200);
-      const cards = await page.evaluate(() => {
-        const links = Array.from(document.querySelectorAll('a[href*="/job/"]'));
-        const seen = new Set();
-        const out = [];
-        for (const a of links) {
-          if (!a.href || seen.has(a.href)) continue;
-          seen.add(a.href);
-          const card = a.closest('div[class*="Card"], article, section, div') || a.parentElement;
-          const text = (card?.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
-          const title = (a.textContent || '').replace(/\s+/g, ' ').trim();
-          if (!title || title.length < 4) continue;
-          out.push({
-            title,
-            company: 'Startup on Cutshort',
-            location: /noida|gurugram|gurgaon|delhi|ncr/i.test(text) ? 'Delhi NCR, India' : 'India',
-            applyUrl: a.href,
-            snippet: text,
-          });
-        }
-        return out;
-      });
+      let html = '';
+      if (page) {
+        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 15000 });
+        await page.waitForTimeout(1200);
+        html = await page.content();
+      } else {
+        html = await fetchPageHtml(url, 12000);
+      }
+
+      const cards = parseCutshortHtml(html);
       rawCount += cards.length;
       for (const c of cards) {
         const job = {
@@ -1144,16 +1429,14 @@ async function fetchIndiaTechBoards(browser, context, page, query, limit, locati
     }
   }
 
-  // 2. India-only ATS boards (Greenhouse & Lever)
+  // 2. India-only ATS boards (Greenhouse & Lever JSON APIs — lightweight HTTP everywhere)
   for (const board of INDIA_GREENHOUSE_BOARDS) {
     if (results.length >= limit) break;
     try {
-      await page.goto(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 8000,
-      });
-      const text = await page.evaluate(() => document.body.innerText || '');
-      const data = JSON.parse(text);
+      const data = await fetchJsonSafe(
+        `https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`,
+        8000
+      );
       const jobs = Array.isArray(data.jobs) ? data.jobs : [];
       rawCount += jobs.length;
 
@@ -1190,12 +1473,10 @@ async function fetchIndiaTechBoards(browser, context, page, query, limit, locati
   for (const companySlug of INDIA_LEVER_BOARDS) {
     if (results.length >= limit) break;
     try {
-      await page.goto(`https://api.lever.co/v0/postings/${companySlug}?mode=json`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 8000,
-      });
-      const text = await page.evaluate(() => document.body.innerText || '');
-      const jobs = JSON.parse(text);
+      const jobs = await fetchJsonSafe(
+        `https://api.lever.co/v0/postings/${companySlug}?mode=json`,
+        8000
+      );
       if (!Array.isArray(jobs)) continue;
       rawCount += jobs.length;
 
@@ -1244,26 +1525,17 @@ async function fetchIndiaTechBoards(browser, context, page, query, limit, locati
       const liUrl = `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=${encodeURIComponent(
         `${liKeyword} intern fresher`
       )}&location=${encodeURIComponent(liLoc)}&start=0`;
-      await page.goto(liUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
-      await page.waitForTimeout(900);
 
-      const cards = await page.evaluate(() => {
-        return Array.from(document.querySelectorAll('li, .base-card'))
-          .map((el) => {
-            const titleEl = el.querySelector('.base-search-card__title, h3');
-            const compEl = el.querySelector('.base-search-card__subtitle, h4');
-            const locEl = el.querySelector('.job-search-card__location');
-            const linkEl = el.querySelector('a.base-card__full-link, a[href*="/jobs/view/"]');
-            return {
-              title: (titleEl?.textContent || '').replace(/\s+/g, ' ').trim(),
-              company: (compEl?.textContent || '').replace(/\s+/g, ' ').trim(),
-              location: (locEl?.textContent || '').replace(/\s+/g, ' ').trim(),
-              applyUrl: linkEl?.href || '',
-            };
-          })
-          .filter((c) => c.title && c.applyUrl);
-      });
+      let html = '';
+      if (page) {
+        await page.goto(liUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+        await page.waitForTimeout(900);
+        html = await page.content();
+      } else {
+        html = await fetchPageHtml(liUrl, 12000);
+      }
 
+      const cards = parseLinkedInCardsHtml(html);
       rawCount += cards.length;
 
       for (const card of cards.slice(0, 4)) {
@@ -1273,18 +1545,26 @@ async function fetchIndiaTechBoards(browser, context, page, query, limit, locati
         }
         let descText = `${card.title} at ${card.company} (${card.location})`;
         try {
-          const detailPage = await context.newPage();
-          try {
-            await detailPage.goto(card.applyUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
-            await detailPage.waitForTimeout(700);
-            const extracted = await detailPage.evaluate(() => {
-              const el = document.querySelector('.show-more-less-html__markup, .description__text, main');
-              return (el?.innerText || '').trim();
-            });
-            if (extracted && extracted.length > 60) descText = extracted;
-          } finally {
-            await detailPage.close().catch(() => {});
+          let detailHtml = '';
+          if (context) {
+            const detailPage = await context.newPage();
+            try {
+              await detailPage.goto(card.applyUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
+              await detailPage.waitForTimeout(700);
+              detailHtml = await detailPage.content();
+            } finally {
+              await detailPage.close().catch(() => {});
+            }
+          } else {
+            detailHtml = await fetchPageHtml(card.applyUrl, 10000);
           }
+          const $d = cheerio.load(detailHtml);
+          const extracted = $d('.show-more-less-html__markup, .description__text, main')
+            .first()
+            .text()
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (extracted && extracted.length > 60) descText = extracted;
         } catch {
           // Keep summary text
         }
@@ -1327,6 +1607,13 @@ export async function searchNaukri({
   existingJobs = [],
 } = {}) {
   const maxResults = Math.min(Math.max(Number(limit) || 6, 1), 15);
+  if (isCloudEnvironment()) {
+    console.log(
+      '[Scraper][Naukri] Cloud/Linux detected — skipping Playwright Chromium launch (512 MB RAM guard).'
+    );
+    return { jobs: [], rawCount: 0, dedupedCount: 0 };
+  }
+
   const context = await getPersistentChromiumContext({
     headless: false,
     userAgent: DEFAULT_USER_AGENT,
@@ -1483,9 +1770,26 @@ function extractWalkInVenueAndDate(text = '') {
   };
 }
 
+function parseWalkInSnippetsHtml(html) {
+  const $ = cheerio.load(html);
+  const out = [];
+  $('.result').each((_idx, el) => {
+    const titleEl = $(el).find('a.result__a').first();
+    const snippetEl = $(el).find('.result__snippet').first();
+    const title = titleEl.text().replace(/\s+/g, ' ').trim();
+    const href = titleEl.attr('href') || '';
+    const snippet = snippetEl.text().replace(/\s+/g, ' ').trim();
+    if (title && href) {
+      out.push({ title, href, snippet });
+    }
+  });
+  return out;
+}
+
 /**
  * Searches public web index snippets across Reddit, YouTube, Instagram, and Indian job blogs
  * for recent Walk-In Drives in Delhi NCR & India for 2026/2027 freshers.
+ * Uses lightweight fetch() + cheerio on cloud/Render and Playwright locally.
  */
 export async function searchWalkInDrives({
   query = 'walk-in drive software developer fresher',
@@ -1495,13 +1799,16 @@ export async function searchWalkInDrives({
   externalBrowser = null,
 } = {}) {
   const maxResults = Math.min(Math.max(Number(limit) || 8, 1), 20);
-  const ownsBrowser = !externalBrowser;
-  const browser = externalBrowser || (await launchChromium({ headless: true }));
-  const context = await browser.newContext({
-    userAgent: DEFAULT_USER_AGENT,
-    viewport: { width: 1366, height: 850 },
-  });
-  const page = await context.newPage();
+  const cloudMode = isCloudEnvironment();
+  const ownsBrowser = !cloudMode && !externalBrowser;
+  const browser = cloudMode ? null : externalBrowser || (await launchChromium({ headless: true }));
+  const context = browser
+    ? await browser.newContext({
+        userAgent: DEFAULT_USER_AGENT,
+        viewport: { width: 1366, height: 850 },
+      })
+    : null;
+  const page = context ? await context.newPage() : null;
 
   const rawSnippets = [];
   const results = [];
@@ -1511,24 +1818,17 @@ export async function searchWalkInDrives({
       if (results.length >= maxResults) break;
       try {
         const searchQ = query && !/walk/i.test(query) ? `${item.q} ${buildBoardApiKeywordQuery(query)}` : item.q;
-        await page.goto(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(searchQ)}`, {
-          waitUntil: 'domcontentloaded',
-          timeout: 15000,
-        });
-        await page.waitForTimeout(700);
+        const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(searchQ)}`;
+        let html = '';
+        if (page) {
+          await page.goto(ddgUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+          await page.waitForTimeout(700);
+          html = await page.content();
+        } else {
+          html = await fetchPageHtml(ddgUrl, 12000);
+        }
 
-        const entries = await page.evaluate(() => {
-          return Array.from(document.querySelectorAll('.result')).map((resEl) => {
-            const titleEl = resEl.querySelector('a.result__a');
-            const snippetEl = resEl.querySelector('.result__snippet');
-            return {
-              title: (titleEl?.textContent || '').replace(/\s+/g, ' ').trim(),
-              href: titleEl?.href || '',
-              snippet: (snippetEl?.textContent || '').replace(/\s+/g, ' ').trim(),
-            };
-          }).filter((e) => e.title && e.href);
-        });
-
+        const entries = parseWalkInSnippetsHtml(html);
         rawSnippets.push(...entries);
 
         for (const entry of entries) {
@@ -1596,17 +1896,92 @@ export async function searchWalkInDrives({
       rawCount: rawSnippets.length,
     };
   } finally {
-    await context.close();
-    if (ownsBrowser) {
-      await browser.close();
-    }
+    if (context) await context.close();
+    if (ownsBrowser && browser) await browser.close();
   }
 }
 
+function parseIndeedCardsHtml(html) {
+  const $ = cheerio.load(html);
+  const seen = new Set();
+  const out = [];
+
+  $('.job_seen_beacon, td.resultContent, div[data-jk]').each((_idx, el) => {
+    const card = $(el);
+    const linkEl = card.find('h2.jobTitle a, a[data-jk], a.jcs-JobTitle').first();
+    const rawHref = linkEl.attr('href') || '';
+    const jk =
+      linkEl.attr('data-jk') ||
+      card.attr('data-jk') ||
+      rawHref.match(/[?&]jk=([a-zA-Z0-9]+)/)?.[1] ||
+      '';
+    const href = rawHref
+      ? rawHref.startsWith('http')
+        ? rawHref
+        : `https://in.indeed.com${rawHref}`
+      : jk
+        ? `https://in.indeed.com/viewjob?jk=${jk}`
+        : '';
+    if (!href || seen.has(href)) return;
+    seen.add(href);
+
+    const title = (
+      card.find('h2.jobTitle span[title], h2.jobTitle, a.jcs-JobTitle').first().text() || ''
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!title) return;
+
+    const company =
+      card
+        .find('[data-testid="company-name"], .companyName')
+        .first()
+        .text()
+        .replace(/\s+/g, ' ')
+        .trim() || 'Company on Indeed India';
+    const location =
+      card
+        .find('[data-testid="text-location"], .companyLocation')
+        .first()
+        .text()
+        .replace(/\s+/g, ' ')
+        .trim() || 'India';
+    const salary = card
+      .find(
+        '.salary-snippet-container, [data-testid="attribute_snippet_testid"], .metadata.salary-snippet-container'
+      )
+      .first()
+      .text()
+      .replace(/\s+/g, ' ')
+      .trim();
+    const snippet = card
+      .find('.job-snippet, [class*="jobCardShelfContainer"]')
+      .first()
+      .text()
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    out.push({ title, company, location, salary, snippet, jk, href });
+  });
+
+  return out;
+}
+
+function parseIndeedDetailHtml(html) {
+  const $ = cheerio.load(html);
+  const text = $('#jobDescriptionText, .jobsearch-JobComponent-description, .jobsearch-jobDescriptionText, main')
+    .first()
+    .text()
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const applyHref = $('#applyButtonLinkContainer a[href], a[href*="applystart"]').first().attr('href') || '';
+  return { text, applyHref };
+}
+
 /**
- * Searches Indeed India (in.indeed.com) using Playwright's persistent context (./browser-data)
- * with realistic UA & viewport, extracting title, company, location, salary/stipend,
- * direct apply URL, and full JD from the right-hand pane or detail page.
+ * Searches Indeed India (in.indeed.com). Uses lightweight fetch() + cheerio on cloud/Render
+ * (zero Playwright launch) and Playwright's persistent context (./browser-data) locally on Windows.
  */
 export async function searchIndeedIndia({
   query = 'software developer intern',
@@ -1615,12 +1990,15 @@ export async function searchIndeedIndia({
   existingJobs = [],
 } = {}) {
   const maxResults = Math.min(Math.max(Number(limit) || 8, 1), 20);
-  const context = await getPersistentChromiumContext({
-    headless: false,
-    userAgent: DEFAULT_USER_AGENT,
-    viewport: { width: 1366, height: 850 },
-    args: ['--start-maximized'],
-  });
+  const cloudMode = isCloudEnvironment();
+  const context = cloudMode
+    ? null
+    : await getPersistentChromiumContext({
+        headless: false,
+        userAgent: DEFAULT_USER_AGENT,
+        viewport: { width: 1366, height: 850 },
+        args: ['--start-maximized'],
+      });
 
   const targetUrls = [...INDEED_INDIA_URLS];
   const kw = buildBoardApiKeywordQuery(query);
@@ -1632,91 +2010,35 @@ export async function searchIndeedIndia({
     );
   }
 
-  const page = await context.newPage();
-  const detailPage = await context.newPage();
+  const page = context ? await context.newPage() : null;
+  const detailPage = context ? await context.newPage() : null;
   const rawCards = [];
   const candidates = [];
 
   try {
     for (const searchUrl of targetUrls.slice(0, 2)) {
       try {
-        await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 25000 });
-        await page
-          .waitForSelector('.job_seen_beacon, li.css-5lfssm, div[data-jk], td.resultContent', {
-            timeout: 8000,
-          })
-          .catch(() => {});
-        await page.waitForTimeout(1400);
+        let html = '';
+        if (page) {
+          await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 25000 });
+          await page
+            .waitForSelector('.job_seen_beacon, li.css-5lfssm, div[data-jk], td.resultContent', {
+              timeout: 8000,
+            })
+            .catch(() => {});
+          await page.waitForTimeout(1400);
+          await page.keyboard.press('Escape').catch(() => {});
+          await page
+            .evaluate(() => {
+              document.querySelector('button[aria-label="close"], button.icl-CloseButton')?.click?.();
+            })
+            .catch(() => {});
+          html = await page.content();
+        } else {
+          html = await fetchPageHtml(searchUrl, 12000);
+        }
 
-        // Dismiss occasional Indeed sign-in / cookie modal
-        await page.keyboard.press('Escape').catch(() => {});
-        await page
-          .evaluate(() => {
-            document.querySelector('button[aria-label="close"], button.icl-CloseButton')?.click?.();
-          })
-          .catch(() => {});
-
-        const cards = await page.evaluate(() => {
-          const nodes = Array.from(
-            document.querySelectorAll('.job_seen_beacon, td.resultContent, div[data-jk]')
-          );
-          const seen = new Set();
-          const out = [];
-
-          for (let idx = 0; idx < nodes.length; idx++) {
-            const card = nodes[idx];
-            const linkEl = card.querySelector('h2.jobTitle a, a[data-jk], a.jcs-JobTitle');
-            const jk =
-              linkEl?.getAttribute('data-jk') ||
-              card.getAttribute('data-jk') ||
-              (linkEl?.href || '').match(/[?&]jk=([a-zA-Z0-9]+)/)?.[1] ||
-              '';
-            const href = linkEl?.href || (jk ? `https://in.indeed.com/viewjob?jk=${jk}` : '');
-            if (!href || seen.has(href)) continue;
-            seen.add(href);
-
-            const title = (
-              card.querySelector('h2.jobTitle span[title], h2.jobTitle, a.jcs-JobTitle')?.textContent || ''
-            )
-              .replace(/\s+/g, ' ')
-              .trim();
-            const company = (
-              card.querySelector('[data-testid="company-name"], .companyName')?.textContent || ''
-            )
-              .replace(/\s+/g, ' ')
-              .trim();
-            const loc = (
-              card.querySelector('[data-testid="text-location"], .companyLocation')?.textContent || ''
-            )
-              .replace(/\s+/g, ' ')
-              .trim();
-            const salary = (
-              card.querySelector(
-                '.salary-snippet-container, [data-testid="attribute_snippet_testid"], .metadata.salary-snippet-container'
-              )?.textContent || ''
-            )
-              .replace(/\s+/g, ' ')
-              .trim();
-            const snippet = (
-              card.querySelector('.job-snippet, [class*="jobCardShelfContainer"]')?.textContent || ''
-            )
-              .replace(/\s+/g, ' ')
-              .trim();
-
-            if (!title) continue;
-            out.push({
-              title,
-              company: company || 'Company on Indeed India',
-              location: loc || 'India',
-              salary,
-              snippet,
-              jk,
-              href,
-            });
-          }
-          return out;
-        });
-
+        const cards = parseIndeedCardsHtml(html);
         rawCards.push(...cards);
 
         for (const card of cards) {
@@ -1749,60 +2071,36 @@ export async function searchIndeedIndia({
             .join('\n');
           let applyUrl = card.href;
 
-          // 1) Try clicking card to extract from Indeed's right-hand job pane
-          if (card.jk) {
+          // 1) Local Playwright: try clicking card to read right-hand pane
+          if (page && card.jk) {
             try {
               const cardLink = page.locator(`a[data-jk="${card.jk}"], h2.jobTitle a[id*="${card.jk}"]`).first();
               if (await cardLink.count()) {
                 await cardLink.click({ timeout: 3000 }).catch(() => {});
                 await page.waitForTimeout(900);
-                const paneData = await page.evaluate(() => {
-                  const descEl = document.querySelector(
-                    '#jobDescriptionText, .jobsearch-JobComponent-description, .jobsearch-jobDescriptionText'
-                  );
-                  const applyAnchor = document.querySelector(
-                    '#applyButtonLinkContainer a[href], a[href*="applystart"]'
-                  );
-                  return {
-                    text: (descEl?.innerText || '').trim(),
-                    applyHref: applyAnchor?.href || '',
-                  };
-                });
-                if (paneData.text && paneData.text.length > 80) {
-                  fullDesc = paneData.text;
-                }
-                if (paneData.applyHref) {
-                  applyUrl = paneData.applyHref;
-                }
+                const paneData = parseIndeedDetailHtml(await page.content());
+                if (paneData.text && paneData.text.length > 80) fullDesc = paneData.text;
+                if (paneData.applyHref) applyUrl = paneData.applyHref;
               }
             } catch {
-              // Fall back to detail viewjob page
+              // Fall back to detail viewjob
             }
           }
 
-          // 2) Fallback: open detail URL if right-hand pane text is still short
+          // 2) Fallback detail fetch (Playwright locally or HTTP fetch in cloud)
           if (fullDesc.length < 100 && card.href) {
             try {
-              await detailPage.goto(card.href, { waitUntil: 'domcontentloaded', timeout: 15000 });
-              await detailPage.waitForTimeout(900);
-              const detailData = await detailPage.evaluate(() => {
-                const descEl = document.querySelector(
-                  '#jobDescriptionText, .jobsearch-JobComponent-description, main'
-                );
-                const applyAnchor = document.querySelector(
-                  '#applyButtonLinkContainer a[href], a[href*="applystart"]'
-                );
-                return {
-                  text: (descEl?.innerText || '').trim(),
-                  applyHref: applyAnchor?.href || '',
-                };
-              });
-              if (detailData.text && detailData.text.length > 80) {
-                fullDesc = detailData.text;
+              let detailHtml = '';
+              if (detailPage) {
+                await detailPage.goto(card.href, { waitUntil: 'domcontentloaded', timeout: 15000 });
+                await detailPage.waitForTimeout(900);
+                detailHtml = await detailPage.content();
+              } else {
+                detailHtml = await fetchPageHtml(card.href, 10000);
               }
-              if (detailData.applyHref) {
-                applyUrl = detailData.applyHref;
-              }
+              const detailData = parseIndeedDetailHtml(detailHtml);
+              if (detailData.text && detailData.text.length > 80) fullDesc = detailData.text;
+              if (detailData.applyHref) applyUrl = detailData.applyHref;
             } catch {
               // Keep card snippet
             }
@@ -1844,14 +2142,15 @@ export async function searchIndeedIndia({
       dedupedCount: brandNew.length,
     };
   } finally {
-    await detailPage.close().catch(() => {});
-    await page.close().catch(() => {});
+    if (detailPage) await detailPage.close().catch(() => {});
+    if (page) await page.close().catch(() => {});
   }
 }
 
 /**
- * Searches India-only job, Superset off-campus, Indeed India, and Walk-In sources (strictly excluding
- * foreign boards and unpaid/fee listings), heavily prioritizing Delhi NCR.
+ * Searches India-only job, Superset off-campus, Indeed India, and Walk-In sources.
+ * On cloud/Render (Linux or RENDER=true), runs 100% via lightweight HTTP fetch() + cheerio
+ * without launching Playwright Chromium (staying well under Render Free's 512 MB RAM cap).
  */
 export async function searchJobs({
   query = 'Software Engineer Intern 2027',
@@ -1870,6 +2169,7 @@ export async function searchJobs({
   const maxResults = Math.min(Math.max(Number(limit) || 10, 1), 30);
   const perSourceCap = Math.max(5, Math.ceil(maxResults * 0.75));
   const techQuery = buildTechSearchQuery(query);
+  const cloudMode = isCloudEnvironment();
 
   const useSuperset = sources?.supersetOffCampus !== false;
   const useInternshala = sources?.internshala !== false;
@@ -1882,12 +2182,18 @@ export async function searchJobs({
   const warnings = [];
   const sourceCounts = {};
 
-  const browser = await launchChromium({ headless: true });
-  const context = await browser.newContext({
-    userAgent: DEFAULT_USER_AGENT,
-    viewport: { width: 1366, height: 850 },
-  });
-  const page = await context.newPage();
+  console.log(
+    `[Scraper] Mode=${cloudMode ? 'HTTP+Cheerio (Cloud/Render Low-RAM)' : 'Playwright (Local)'}`
+  );
+
+  const browser = cloudMode ? null : await launchChromium({ headless: true });
+  const context = browser
+    ? await browser.newContext({
+        userAgent: DEFAULT_USER_AGENT,
+        viewport: { width: 1366, height: 850 },
+      })
+    : null;
+  const page = context ? await context.newPage() : null;
 
   try {
     if (useSuperset) {
@@ -2019,7 +2325,7 @@ export async function searchJobs({
       sourceCounts,
     };
   } finally {
-    await context.close();
-    await browser.close();
+    if (context) await context.close();
+    if (browser) await browser.close();
   }
 }
