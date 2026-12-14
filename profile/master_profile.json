@@ -1,0 +1,193 @@
+{
+  "name": "ISHANT",
+  "headline": "Software Engineer | Core Java & Full-Stack Web Developer",
+  "email": "Ishant.srivastava628@gmail.com",
+  "phone": "+91 8299141816",
+  "location": "Greater Noida, India",
+  "github": "https://github.com/Ishant51-UI",
+  "linkedin": "",
+  "education": {
+    "degree": "B.Tech in Computer Science",
+    "university": "Dr. A.P.J. Abdul Kalam Technical University",
+    "graduationYear": 2027,
+    "duration": "2023–2027",
+    "cgpa": 6.7,
+    "cgpaScale": 10
+  },
+  "secondaryEducation": {
+    "degree": "Class 12 (Science)",
+    "institution": "Happy Model School",
+    "duration": "2020–2021",
+    "cgpa": 7.9
+  },
+  "eligibilityRules": {
+    "cgpa": 6.7,
+    "graduationBatch": 2027,
+    "maxFullTimeYearsRequired": 1,
+    "indiaOnly": true
+  },
+  "experienceLevel": "Fresher / Pre-Final & Final Year Student (2027 Graduating Batch)",
+  "preferredLocations": [
+    "Remote (India)",
+    "Delhi NCR (Noida, Greater Noida, Gurugram, Delhi)",
+    "Bengaluru, Hyderabad, Pune, Mumbai, Chennai"
+  ],
+  "targetQueries": [
+    "Software Engineer Intern 2027",
+    "SDE Intern",
+    "Junior Java Developer",
+    "Node.js Backend Intern",
+    "Full Stack Developer Fresher",
+    "Android Developer Intern",
+    "Graduate Engineer Trainee",
+    "Forward Deployed Engineer Intern"
+  ],
+  "targetRoles": {
+    "techRatioPercent": 85,
+    "semiTechRatioPercent": 15,
+    "techRoles": [
+      "SDE Intern",
+      "SDE New Grad",
+      "Java Backend Developer",
+      "Node.js Backend Developer",
+      "Full-Stack Developer",
+      "Android Developer",
+      "Applied ML Engineer"
+    ],
+    "semiTechRoles": [
+      "Forward Deployed Engineer",
+      "Solutions Engineer",
+      "Technical Analyst"
+    ]
+  },
+  "baselineSummary": "Computer Science undergraduate specializing in Java software engineering, object-oriented design, and full-stack web development. Proficient in Core Java (OOP, Multithreading, Concurrency, Collections), RESTful API architecture with Node.js and Express.js, relational database design in MySQL, and native Android application development. Experienced in building scalable, cloud-authenticated web platforms and high-performance software solutions.",
+  "coreStack": [
+    "Java (OOP, Multithreading, Concurrency, Collections)",
+    "JavaScript (ES6+)",
+    "Python",
+    "C",
+    "Data Structures & Algorithms",
+    "Node.js",
+    "Express.js",
+    "RESTful APIs",
+    "HTML5",
+    "CSS3",
+    "MySQL",
+    "Android Studio",
+    "Android SDK",
+    "ZXing Engine",
+    "TensorFlow",
+    "LiteRT (TFLite)",
+    "scikit-learn",
+    "NumPy",
+    "Pandas",
+    "Git",
+    "GitHub",
+    "IBM Cloud (App ID)"
+  ],
+  "skillGroups": [
+    {
+      "category": "Languages & Core CS",
+      "items": [
+        "Java (OOP, Multithreading, Concurrency, Collections)",
+        "JavaScript (ES6+)",
+        "Python",
+        "C",
+        "Data Structures & Algorithms"
+      ]
+    },
+    {
+      "category": "Full-Stack Web & Backend",
+      "items": [
+        "Node.js",
+        "Express.js",
+        "RESTful APIs",
+        "HTML5",
+        "CSS3",
+        "Authentication & Session Management"
+      ]
+    },
+    {
+      "category": "Databases",
+      "items": [
+        "MySQL",
+        "Relational Schema Design",
+        "Query Optimization",
+        "Normalization",
+        "CRUD Operations"
+      ]
+    },
+    {
+      "category": "Mobile & AI/ML Integration",
+      "items": [
+        "Android Studio",
+        "Android SDK",
+        "Java Core APIs",
+        "ZXing Engine",
+        "TensorFlow",
+        "LiteRT (TFLite)",
+        "scikit-learn",
+        "NumPy",
+        "Pandas"
+      ]
+    },
+    {
+      "category": "Tools & Cloud",
+      "items": [
+        "Git",
+        "GitHub",
+        "VS Code",
+        "IBM Cloud (App ID)",
+        "CI/CD Basics",
+        "Agile",
+        "SDLC"
+      ]
+    }
+  ],
+  "experience": [
+    {
+      "title": "Self-Driven Software & Full-Stack Development Projects",
+      "duration": "2024 – Present",
+      "details": [
+        "Architected standalone Java applications and full-stack web services leveraging OOP design patterns, clean architecture, and Data Structures for performance-critical tasks.",
+        "Designed normalized MySQL database schemas, built RESTful backend endpoints, and maintained disciplined Git workflows aligned with Agile and SDLC practices."
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "id": "manga-hub",
+      "name": "Manga Hub Website — Full-Stack Web Application & RESTful API",
+      "year": "2026",
+      "techStack": ["Node.js", "Express.js", "MySQL", "HTML5", "CSS3", "JavaScript", "IBM Cloud App ID"],
+      "bullets": [
+        "Developed a full-stack media platform utilizing Node.js, Express.js, MySQL, HTML5, CSS3, and JavaScript with responsive frontend data rendering.",
+        "Integrated IBM Cloud App ID for token-based user authentication and designed relational MySQL tables to manage user watchlists, chapter progression, and catalog metadata."
+      ]
+    },
+    {
+      "id": "solar-detector",
+      "name": "Solar Detector — Automated Detection & Inference Application",
+      "year": "2026",
+      "techStack": ["Python", "TensorFlow", "LiteRT (TFLite)", "scikit-learn", "NumPy", "Pandas"],
+      "bullets": [
+        "Built an end-to-end solar detection software pipeline in Python integrating TensorFlow, LiteRT (TFLite), scikit-learn, NumPy, and Pandas for automated classification and visual detection.",
+        "Engineered image preprocessing routines and low-latency inference workflows to process visual inputs and deliver reliable detection results."
+      ]
+    },
+    {
+      "id": "qr-barcode-scanner",
+      "name": "QR and Barcode Scanner App — Native Android & Core Java Utility",
+      "year": "2025",
+      "techStack": ["Java", "Android Studio", "ZXing Engine", "Multithreading"],
+      "bullets": [
+        "Developed a native Android scanning application in Java using Android Studio and the ZXing decoding engine to parse 1D/2D codes in real time.",
+        "Implemented camera hardware integration, multithreaded image buffer processing, and local data persistence to record, filter, and manage scan histories."
+      ]
+    }
+  ],
+  "certifications": [
+    "IBM Cloud Computing Practitioner Certification — IBM",
+    "NVIDIA AI for All Certification — NVIDIA"
+  ]
+}

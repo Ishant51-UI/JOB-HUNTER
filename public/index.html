@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Job Hunter &amp; Resume Tailoring Agent</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">JH</div>
+        <div>
+          <h1>AI Job Hunter &amp; Resume Tailor</h1>
+          <p class="subtitle" id="profile-subtitle">
+            ISHANT &bull; B.Tech CSE (AKTU, 2027) &bull; 6.7 CGPA &bull; Strict India-Only (NCR Priority)
+          </p>
+          <p class="helper-text cron-subline" id="cron-times-label">
+            Last Scan: Never &bull; Next Scan: Pending
+          </p>
+        </div>
+      </div>
+
+      <div class="topbar-actions header-controls">
+        <span class="status-pill" id="cron-status-pill">Hourly Scanner: Checking...</span>
+        <span class="status-pill" id="api-status-pill">Checking API...</span>
+        <button class="btn btn-primary" id="btn-scan-now" type="button">Run Scan Now</button>
+        <button class="btn btn-secondary" id="btn-test-email" type="button">Test Email Alert</button>
+        <button class="btn btn-ghost" id="btn-edit-contact" type="button">Contact Info</button>
+      </div>
+    </header>
+
+    <section class="card panel resume-vault-card" id="resume-vault-card">
+      <div class="panel-header">
+        <div>
+          <h2>Resume Vault &amp; ATS Scorer</h2>
+          <p class="subtitle" id="resume-vault-status">
+            Baseline: Using profile/master_profile.json (upload .pdf or .docx to customize)
+          </p>
+        </div>
+        <span class="badge-outline" id="resume-source-badge">Master Profile Fallback</span>
+      </div>
+      <form id="resume-upload-form" class="resume-upload-row">
+        <input
+          type="file"
+          id="resume-file-input"
+          name="resume"
+          accept=".pdf,.docx"
+          required
+        />
+        <button type="submit" class="btn btn-primary" id="btn-upload-resume">
+          Upload &amp; Extract Resume
+        </button>
+      </form>
+      <p class="helper-text resume-preview-text hidden" id="resume-preview-text"></p>
+    </section>
+
+    <section class="stats-strip" id="stats-strip">
+      <div class="stat-card">
+        <span class="stat-label">Eligible Jobs</span>
+        <strong class="stat-value" id="stat-eligible">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Rejected (Rules)</span>
+        <strong class="stat-value muted" id="stat-rejected">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Core Tech Share</span>
+        <strong class="stat-value" id="stat-tech-mix">0% <span class="stat-target">/ 85% target</span></strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Semi-Tech Share</span>
+        <strong class="stat-value" id="stat-semitech-mix">0% <span class="stat-target">/ 15% target</span></strong>
+      </div>
+    </section>
+
+    <section class="intake-grid">
+      <!-- Panel 1: Search Public Job Boards -->
+      <div class="card panel">
+        <div class="panel-header">
+          <h2>Search India &amp; Superset Drives</h2>
+          <span class="badge-outline" id="model-badge">Playwright + gemini-3.5-flash-lite</span>
+        </div>
+        <form id="search-form" class="form-stack">
+          <div class="field-row">
+            <label>
+              Role / Keywords
+              <input
+                type="text"
+                id="search-query"
+                value="Software Engineer Intern 2027"
+                placeholder="e.g. Java backend intern, Node.js, Android, Superset"
+                required
+              />
+            </label>
+            <label>
+              Location (India Only)
+              <input
+                type="text"
+                id="search-location"
+                value="All India"
+                placeholder="All India (Remote India + Delhi NCR, Bengaluru, Pune...)"
+              />
+            </label>
+            <label class="small-field">
+              Limit
+              <input type="number" id="search-limit" min="1" max="20" value="8" />
+            </label>
+          </div>
+          <div class="quick-pills" id="quick-search-pills" aria-label="Quick search presets">
+            <button
+              type="button"
+              class="quick-pill"
+              data-query="Superset Off-Campus 2027 Software Engineer"
+              data-location="All India"
+            >
+              Superset &amp; Off-Campus 2027
+            </button>
+            <button
+              type="button"
+              class="quick-pill"
+              data-query="Software Engineer Intern 2027"
+              data-location="All India"
+            >
+              2027 Batch Internships (India)
+            </button>
+            <button
+              type="button"
+              class="quick-pill"
+              data-query="Junior Java Node.js Full Stack Developer Fresher"
+              data-location="All India"
+            >
+              Fresher / Entry-Level India
+            </button>
+            <button
+              type="button"
+              class="quick-pill"
+              data-query="Software Engineer Intern Node.js Java Backend"
+              data-location="Delhi NCR"
+            >
+              Delhi NCR &amp; Noida
+            </button>
+            <button
+              type="button"
+              class="quick-pill"
+              data-query="Software Developer Intern Java Node.js Python"
+              data-location="Remote (India)"
+            >
+              Remote (India)
+            </button>
+          </div>
+          <div class="source-checks" role="group" aria-label="India job sources">
+            <label class="check-pill">
+              <input type="checkbox" id="src-superset" checked />
+              <span>Superset &amp; Off-Campus</span>
+            </label>
+            <label class="check-pill">
+              <input type="checkbox" id="src-internshala" checked />
+              <span>Internshala (Paid)</span>
+            </label>
+            <label class="check-pill">
+              <input type="checkbox" id="src-indeed" checked />
+              <span>Indeed India</span>
+            </label>
+            <label class="check-pill">
+              <input type="checkbox" id="src-naukri" />
+              <span>Naukri (Browser Mode)</span>
+            </label>
+            <label class="check-pill">
+              <input type="checkbox" id="src-india-boards" checked />
+              <span>India Tech Boards</span>
+            </label>
+            <label class="check-pill">
+              <input type="checkbox" id="src-walkins" checked />
+              <span>Walk-In Drives</span>
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="btn-search">
+              Search &amp; Evaluate Jobs
+            </button>
+            <span class="helper-text" id="search-status"></span>
+          </div>
+        </form>
+      </div>
+
+      <!-- Panel 2: Evaluate Specific URL or Pasted JD -->
+      <div class="card panel">
+        <div class="panel-header">
+          <h2>Evaluate URL or Job Description</h2>
+          <div class="segmented" role="tablist">
+            <button type="button" class="seg-btn active" data-mode="url">Job URL</button>
+            <button type="button" class="seg-btn" data-mode="paste">Paste JD</button>
+          </div>
+        </div>
+
+        <form id="evaluate-form" class="form-stack">
+          <div id="mode-url-fields">
+            <label>
+              Direct Job Posting URL
+              <input
+                type="url"
+                id="eval-url"
+                placeholder="https://boards.greenhouse.io/... or https://jobs.lever.co/..."
+              />
+            </label>
+          </div>
+
+          <div id="mode-paste-fields" class="hidden">
+            <div class="field-row">
+              <label>
+                Job Title
+                <input type="text" id="paste-title" placeholder="e.g. Node.js Backend Intern" />
+              </label>
+              <label>
+                Company
+                <input type="text" id="paste-company" placeholder="e.g. Acme Corp" />
+              </label>
+            </div>
+            <label>
+              Apply URL (optional, needed for Auto-Fill)
+              <input type="url" id="paste-apply-url" placeholder="https://..." />
+            </label>
+            <label>
+              Full Job Description
+              <textarea
+                id="paste-description"
+                rows="4"
+                placeholder="Paste the full job description including eligibility, skills, and responsibilities..."
+              ></textarea>
+            </label>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="btn-evaluate">
+              Evaluate Fit &amp; Eligibility
+            </button>
+            <span class="helper-text" id="eval-status"></span>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section class="toolbar">
+      <div class="filter-group">
+        <button type="button" class="view-tab active" data-view="all">All Jobs</button>
+        <button type="button" class="view-tab" data-view="ncr" id="tab-ncr-count">NCR Priority</button>
+        <button type="button" class="view-tab" data-view="walkins" id="tab-walkins-count">Walk-In Drives</button>
+      </div>
+      <div class="filter-group">
+        <button type="button" class="filter-tab active" data-eligibility="eligible">Eligible</button>
+        <button type="button" class="filter-tab" data-eligibility="rejected">Rejected</button>
+        <button type="button" class="filter-tab" data-eligibility="all">All Status</button>
+      </div>
+      <div class="filter-group">
+        <button type="button" class="role-tab active" data-role="all">All Roles</button>
+        <button type="button" class="role-tab" data-role="Tech">Tech (~85%)</button>
+        <button type="button" class="role-tab" data-role="Semi-Tech">Semi-Tech (~15%)</button>
+      </div>
+    </section>
+
+    <main id="jobs-container" class="jobs-grid"></main>
+  </div>
+
+  <!-- Diff Preview Modal -->
+  <div id="diff-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="diff-modal"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="diff-modal-title">Tailored Resume Diff Preview</h2>
+          <p class="subtitle" id="diff-modal-subtitle"></p>
+        </div>
+        <button type="button" class="btn btn-ghost" data-close-modal="diff-modal">Close</button>
+      </div>
+      <div class="modal-body" id="diff-modal-body"></div>
+      <div class="modal-footer">
+        <a id="diff-pdf-link" class="btn btn-primary" href="#" target="_blank" rel="noopener">
+          Open 1-Page PDF
+        </a>
+        <button type="button" class="btn btn-ghost" data-close-modal="diff-modal">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Contact Info Modal -->
+  <div id="contact-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="contact-modal"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2>Profile Contact Info</h2>
+        <button type="button" class="btn btn-ghost" data-close-modal="contact-modal">Close</button>
+      </div>
+      <form id="contact-form" class="modal-body form-stack">
+        <p class="helper-text">
+          Used on your tailored 1-page PDF resume and during Playwright application autofill.
+        </p>
+        <label>
+          Email
+          <input type="email" id="contact-email" required />
+        </label>
+        <label>
+          Phone
+          <input type="text" id="contact-phone" required />
+        </label>
+        <label>
+          Location
+          <input type="text" id="contact-location" />
+        </label>
+        <label>
+          LinkedIn URL (optional)
+          <input type="url" id="contact-linkedin" placeholder="https://linkedin.com/in/..." />
+        </label>
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-primary">Save Contact Info</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

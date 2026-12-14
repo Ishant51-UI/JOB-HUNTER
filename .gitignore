@@ -1,0 +1,8 @@
+node_modules/
+.env
+browser-data/
+output/*.pdf
+data/jobs.json
+data/cron_status.json
+profile/uploaded_resume/*
+!profile/uploaded_resume/.gitkeep

@@ -1,0 +1,25 @@
+{
+  "name": "job-hunter-agent",
+  "version": "1.0.0",
+  "description": "AI Job Hunter & Resume Tailoring Agent with Express.js web dashboard",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "render-build": "npm install && npx playwright install chromium",
+    "check": "node --check server.js && node --check agents/browserHelper.js && node --check agents/geminiClient.js && node --check agents/scraper.js && node --check agents/evaluator.js && node --check agents/atsOptimizer.js && node --check agents/resumeTailor.js && node --check agents/mailer.js && node --check agents/applier.js && node --check public/app.js"
+  },
+  "dependencies": {
+    "@google/genai": "^1.0.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "mammoth": "^1.8.0",
+    "multer": "^1.4.5-lts.1",
+    "node-cron": "^3.0.3",
+    "nodemailer": "^6.9.16",
+    "pdf-parse": "^1.1.1",
+    "playwright": "^1.50.1"
+  }
+}

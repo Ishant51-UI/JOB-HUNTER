@@ -1,0 +1,2025 @@
+import crypto from 'node:crypto';
+import { launchChromium, getPersistentChromiumContext } from './browserHelper.js';
+
+const DEFAULT_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+const SEMI_TECH_PATTERNS = [
+  /forward\s+deployed/i,
+  /solutions?\s+engineer/i,
+  /technical\s+analyst/i,
+  /sales\s+engineer/i,
+  /pre[-\s]?sales/i,
+  /customer\s+engineer/i,
+  /solutions?\s+architect/i,
+  /implementation\s+engineer/i,
+  /product\s+analyst/i,
+  /business\s+analyst/i,
+];
+
+const NON_TECH_TITLE_PATTERNS = [
+  /\boffice\s+assistant\b/i,
+  /\bvirtual\s+assistant\b/i,
+  /\bexecutive\s+assistant\b/i,
+  /\badmin(?:istrative)?\s+assistant\b/i,
+  /\badministrative\b/i,
+  /\breceptionist\b/i,
+  /\bdata\s+entry\b/i,
+  /\bclerk\b/i,
+  /\bcustomer\s+(?:support|service|care)\b/i,
+  /\bcall\s+center\b/i,
+  /\btelemarketer\b/i,
+  /\bsales\b/i,
+  /\bmarketing\b/i,
+  /\baccount\s+(?:executive|manager)\b/i,
+  /\bbusiness\s+development\b/i,
+  /\bbookkeeper\b/i,
+  /\baccounting\b/i,
+  /\baccountant\b/i,
+  /\brecruiter\b/i,
+  /\bhuman\s+resources\b/i,
+  /\bhr\s+(?:assistant|specialist|coordinator|manager)\b/i,
+  /\bcopywriter\b/i,
+  /\bcontent\s+writer\b/i,
+  /\bsocial\s+media\b/i,
+  /\bgraphic\s+designer\b/i,
+  /\bvideo\s+editor\b/i,
+  /\bnursing\b/i,
+  /\bnurse\b/i,
+  /\bmedical\b/i,
+  /\bteacher\b/i,
+  /\btutor\b/i,
+];
+
+const TECH_TITLE_WEIGHTS = [
+  { pattern: /\b(software|sde|backend|full[-\s]?stack|frontend|web)\b/i, weight: 5 },
+  { pattern: /\b(android|mobile|kotlin|java|javascript|node\.?js|express|python)\b/i, weight: 5 },
+  { pattern: /\b(cloud|aws|ai|ml|machine\s+learning|applied\s+ml|tensorflow|data\s+engineer)\b/i, weight: 5 },
+  { pattern: /\b(developer|engineer|programmer|devops|sre|graduate\s+engineer\s+trainee|get|off[-\s]?campus|superset)\b/i, weight: 4 },
+  { pattern: /\b(forward\s+deployed|solutions?\s+engineer|technical\s+analyst)\b/i, weight: 3 },
+];
+
+const FRESHER_TITLE_PATTERN =
+  /\b(intern|internship|fresher|graduate|junior|jr\.?|entry[-\s]?level|trainee|get|0\s*[-–]\s*1\s*yrs?|2027|off[-\s]?campus|superset)\b/i;
+
+const SENIOR_TITLE_PATTERN =
+  /\b(senior|sr\.?|staff|principal|lead|manager|director|head\s+of|vp|architect)\b/i;
+
+const FRESHER_BODY_PATTERN =
+  /\b(2027\s+batch|currently\s+pursuing|b\.?\s?tech|b\.?\s?e\.?|fresher|0\s*[-–to]+\s*1\s+year|0\s*[-–]\s*1\s*yrs?|graduate\s+engineer\s+trainee|entry[-\s]?level|internship|superset|off[-\s]?campus)\b/i;
+
+export const INDIA_CITY_OR_COUNTRY_PATTERN =
+  /\b(india|greater\s+noida|noida|gurugram|gurgaon|delhi|new\s+delhi|ncr|ghaziabad|faridabad|bengaluru|bangalore|hyderabad|pune|mumbai|chennai|kolkata|ahmedabad|jaipur|chandigarh|indore|kochi|bhubaneswar|pan\s+india|remote\s*\(?\s*india\s*\)?|india\s+remote)\b/i;
+
+export const DELHI_NCR_PATTERN =
+  /\b(greater\s+noida|noida|gurugram|gurgaon|delhi\s*ncr|new\s+delhi|delhi|ncr|ghaziabad|faridabad)\b/i;
+
+const UNPAID_OR_FEE_PATTERNS = [
+  /\bunpaid\b/i,
+  /\bno\s+stipend\b/i,
+  /\bzero\s+stipend\b/i,
+  /\bwithout\s+stipend\b/i,
+  /\b(?:rs\.?|inr|₹)\s*0(?:\s*\/|\b)/i,
+  /\btraining\s+fee\b/i,
+  /\bregistration\s+fee\b/i,
+  /\bsecurity\s+deposit\b/i,
+  /\bpay\s+to\s+work\b/i,
+  /\bpay\s+for\s+training\b/i,
+  /\bpaid\s+training\s+(?:program|internship)\b/i,
+  /\bcourse\s+fee\b/i,
+  /\bfee\s+applicable\b/i,
+];
+
+const PPO_PATTERN =
+  /\b(ppo|pre[-\s]?placement\s+offer|full[-\s]?time\s+conversion|convert\s+to\s+full[-\s]?time|job\s+offer\s+after\s+internship)\b/i;
+
+const FOREIGN_LOCATION_PATTERN =
+  /\b(united\s+states|usa|u\.s\.a\.|us\s+only|uk|united\s+kingdom|london|europe|eu\s+only|germany|berlin|munich|france|paris|canada|toronto|vancouver|australia|sydney|singapore|dubai|uae|poland|spain|brazil|latam|emea|americas|worldwide|global)\b/i;
+
+const TECH_BODY_KEYWORDS = [
+  'software',
+  'developer',
+  'backend',
+  'full-stack',
+  'fullstack',
+  'frontend',
+  'web',
+  'android',
+  'java',
+  'javascript',
+  'node.js',
+  'nodejs',
+  'express',
+  'python',
+  'mysql',
+  'sql',
+  'cloud',
+  'aws',
+  'linux',
+  'api',
+  'rest',
+  'tensorflow',
+  'machine learning',
+  'ai',
+  'git',
+  'intern',
+  'fresher',
+  'graduate',
+  'junior',
+  'entry level',
+  'trainee',
+  'superset',
+  'off campus',
+];
+
+const LITERAL_API_STRIP_WORDS = new Set([
+  '2027',
+  '2026',
+  '2025',
+  'batch',
+  'fresher',
+  'freshers',
+  'intern',
+  'internship',
+  'internships',
+  'trainee',
+  'graduate',
+  'entry',
+  'level',
+  'junior',
+  'get',
+  'remote',
+  'india',
+  'all',
+  'cities',
+]);
+
+const GENERIC_QUERY_STOPWORDS = new Set([
+  ...LITERAL_API_STRIP_WORDS,
+  'job',
+  'jobs',
+  'new',
+  'grad',
+  'associate',
+  'assistant',
+  'work',
+  'from',
+  'home',
+  'anywhere',
+]);
+
+const INTERNSHALA_URLS = [
+  'https://internshala.com/internships/web-development,java,javascript,node-js,python,android-app-development,software-development-internship/',
+  'https://internshala.com/jobs/software-development-jobs-for-freshers/',
+];
+
+const CUTSHORT_INDIA_URLS = [
+  'https://cutshort.io/jobs/software-development-jobs-in-delhi-ncr',
+  'https://cutshort.io/jobs/intern-jobs',
+];
+
+const OFF_CAMPUS_AGGREGATOR_URLS = [
+  { name: 'OnlineStudy4U', url: 'https://onlinestudy4u.in/' },
+  { name: 'OffCampusJobs4U', url: 'https://www.offcampusjobs4u.com/' },
+  { name: 'FreshersVoice', url: 'https://www.freshersvoice.com/' },
+];
+
+const SUPERSET_DORK_QUERIES = [
+  'site:app.joinsuperset.com OR site:joinsuperset.com ("2027" OR "fresher" OR "intern" OR "software" OR "trainee")',
+  '("off campus" OR "off-campus") ("2027" OR "fresher" OR "B.Tech") (software OR developer OR intern OR "graduate engineer trainee") (onlinestudy4u OR offcampusjobs4u OR freshersvoice OR joinsuperset)',
+];
+
+const NAUKRI_URLS = [
+  'https://www.naukri.com/software-developer-fresher-jobs-in-delhi-ncr',
+  'https://www.naukri.com/software-developer-intern-jobs',
+  'https://www.naukri.com/java-developer-fresher-jobs',
+];
+
+const INDEED_INDIA_URLS = [
+  'https://in.indeed.com/jobs?q=software+developer+intern+OR+java+developer+fresher&l=Noida%2C+Uttar+Pradesh',
+  'https://in.indeed.com/jobs?q=full+stack+developer+fresher+2027&l=India&fromage=1',
+];
+
+const INDIA_GREENHOUSE_BOARDS = ['postman', 'groww'];
+const INDIA_LEVER_BOARDS = ['razorpay', 'meesho'];
+
+/**
+ * Returns true if the job is located in Delhi NCR (Noida, Greater Noida, Gurugram, Delhi, Ghaziabad, Faridabad).
+ */
+export function isDelhiNcrLocation(location = '', text = '') {
+  return DELHI_NCR_PATTERN.test(`${location}\n${String(text || '').slice(0, 1200)}`);
+}
+
+/**
+ * Returns true if the listing is unpaid, zero-stipend, or requires a training/registration fee.
+ */
+export function isUnpaidOrFeeListing(title = '', stipend = '', description = '') {
+  const combined = `${title}\n${stipend}\n${String(description || '').slice(0, 2500)}`;
+  if (/unpaid/i.test(stipend) || /^0$/.test(String(stipend || '').trim())) {
+    return true;
+  }
+  return UNPAID_OR_FEE_PATTERNS.some((re) => re.test(combined));
+}
+
+/**
+ * Extracts normalized compensation ('stipendOrSalary') and PPO details ('hasPPO', 'ppoDetails').
+ */
+export function extractCompensationAndPPO(stipendText = '', description = '', title = '') {
+  const rawStipend = String(stipendText || '').replace(/\s+/g, ' ').trim();
+  const desc = String(description || '');
+  const full = `${title}\n${rawStipend}\n${desc}`;
+
+  let stipendOrSalary = rawStipend;
+  if (!stipendOrSalary || /not\s+disclosed/i.test(stipendOrSalary)) {
+    const moneyMatch = desc.match(
+      /(?:₹|Rs\.?|INR)\s*[\d,]+(?:\s*[-–to]+\s*(?:₹|Rs\.?|INR)?\s*[\d,]+)?\s*(?:\/\s*month|per\s+month|pm|lpa|lacs?\s*p\.?a\.?|lakhs?|k\b)?|\b\d+(?:\.\d+)?\s*(?:[-–to]+\s*\d+(?:\.\d+)?)?\s*(?:LPA|Lacs?\s*P\.?A\.?|Lakhs?)\b/i
+    );
+    stipendOrSalary = moneyMatch ? moneyMatch[0].replace(/\s+/g, ' ').trim() : 'Paid - Not Disclosed';
+  }
+
+  const hasPPO = PPO_PATTERN.test(full);
+  let ppoDetails = '';
+  if (hasPPO) {
+    const ppoSnippet = full.match(
+      /[^.\n]{0,40}(?:ppo|pre[-\s]?placement\s+offer|full[-\s]?time\s+conversion|job\s+offer)[^.\n]{0,80}/i
+    );
+    ppoDetails = ppoSnippet ? ppoSnippet[0].replace(/\s+/g, ' ').trim() : 'PPO conversion available';
+  }
+
+  return {
+    stipendOrSalary,
+    hasPPO,
+    ppoDetails,
+  };
+}
+
+function enrichJobMetadata(job) {
+  const comp = extractCompensationAndPPO(job.stipendOrSalary || job.stipend, job.description, job.title);
+  const isDelhiNCR = isDelhiNcrLocation(job.location, `${job.title}\n${job.description}`);
+  return {
+    ...job,
+    stipendOrSalary: comp.stipendOrSalary,
+    stipend: comp.stipendOrSalary,
+    hasPPO: Boolean(job.hasPPO || comp.hasPPO),
+    ppoDetails: job.ppoDetails || comp.ppoDetails,
+    isDelhiNCR,
+    normalizedUrl: normalizeJobUrl(job.applyUrl || job.sourceUrl),
+    dedupeKey: normalizeTitleCompanyKey(job.title, job.company),
+  };
+}
+
+/**
+ * Strictly verifies whether a job location/posting belongs to India (India cities or Remote India).
+ * Rejects foreign locations (US, UK, EU, Worldwide without India, etc.).
+ */
+export function isIndiaLocation(jobLocation = '', source = '', titleOrDesc = '') {
+  const loc = String(jobLocation || '').trim();
+  const locLower = loc.toLowerCase();
+  const indianSource = [
+    'Internshala',
+    'Naukri',
+    'Indeed India',
+    'Cutshort',
+    'Superset / Off-Campus',
+  ].includes(source);
+
+  if (INDIA_CITY_OR_COUNTRY_PATTERN.test(loc)) {
+    return true;
+  }
+
+  // Foreign-only explicit restrictions or foreign locations without any India mention
+  if (FOREIGN_LOCATION_PATTERN.test(locLower)) {
+    return false;
+  }
+
+  // Indian portals frequently label remote Indian openings as "Work from home" or "Remote"
+  if (indianSource && /\b(work\s+from\s+home|remote|wfh|hybrid)\b/i.test(locLower)) {
+    return !FOREIGN_LOCATION_PATTERN.test(String(titleOrDesc || '').slice(0, 800));
+  }
+
+  // For generic boards (e.g. ATS/LinkedIn), require explicit India city/country mention
+  return INDIA_CITY_OR_COUNTRY_PATTERN.test(`${loc}\n${String(titleOrDesc || '').slice(0, 600)}`);
+}
+
+/**
+ * Evaluates whether a job passes both strict India-only rules AND the user's requested Indian city/remote filter.
+ */
+export function matchesLocationFilter(jobLocation = '', requestedLocation = '', source = '', titleOrDesc = '') {
+  if (!isIndiaLocation(jobLocation, source, titleOrDesc)) {
+    return false;
+  }
+
+  const req = String(requestedLocation || '').trim().toLowerCase();
+  if (
+    !req ||
+    req === 'any' ||
+    req === 'all' ||
+    req.includes('all india') ||
+    req.includes('all locations') ||
+    req === 'india' ||
+    req.includes('india (all cities)')
+  ) {
+    return true;
+  }
+
+  const loc = String(jobLocation || '').toLowerCase();
+  if (req.includes('remote')) {
+    return /\b(remote|work\s+from\s+home|wfh|hybrid)\b/i.test(loc);
+  }
+  if (req.includes('ncr') || req.includes('delhi')) {
+    return /\b(delhi|new\s+delhi|ncr|noida|greater\s+noida|gurugram|gurgaon|remote|work\s+from\s+home)\b/i.test(
+      loc
+    );
+  }
+
+  return loc.includes(req) || /\b(remote|work\s+from\s+home|pan\s+india)\b/i.test(loc);
+}
+
+export function buildTechSearchQuery(query = '') {
+  const trimmed = String(query || '').trim();
+  if (!trimmed) return 'software developer';
+
+  const hasTechSignal =
+    TECH_TITLE_WEIGHTS.some(({ pattern }) => pattern.test(trimmed)) ||
+    TECH_BODY_KEYWORDS.some((kw) => trimmed.toLowerCase().includes(kw));
+
+  return hasTechSignal ? trimmed : `${trimmed} software developer`;
+}
+
+function buildBoardApiKeywordQuery(query = '') {
+  const tokens = String(query || '')
+    .toLowerCase()
+    .split(/[\s,/]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length > 1 && !LITERAL_API_STRIP_WORDS.has(t));
+
+  return tokens.length ? tokens.slice(0, 3).join(' ') : 'software';
+}
+
+function extractMatchTokens(query = '') {
+  return String(query || '')
+    .toLowerCase()
+    .split(/[\s,/]+/)
+    .filter((t) => t.length > 1 && !GENERIC_QUERY_STOPWORDS.has(t));
+}
+
+export function scoreTechJob(job, query = '') {
+  const title = String(job?.title || '');
+  const desc = String(job?.description || '').slice(0, 4000);
+  const titleLower = title.toLowerCase();
+  const bodyLower = `${titleLower}\n${desc.toLowerCase()}`;
+
+  const hasStrongTechTitle = TECH_TITLE_WEIGHTS.some(({ pattern }) => pattern.test(title));
+
+  if (!hasStrongTechTitle && NON_TECH_TITLE_PATTERNS.some((re) => re.test(title))) {
+    return -1;
+  }
+
+  let score = 0;
+  for (const { pattern, weight } of TECH_TITLE_WEIGHTS) {
+    if (pattern.test(title)) score += weight;
+  }
+
+  let bodyMatches = 0;
+  for (const kw of TECH_BODY_KEYWORDS) {
+    if (bodyLower.includes(kw)) {
+      bodyMatches += 1;
+    }
+  }
+  score += Math.min(bodyMatches, 6);
+
+  if (!hasStrongTechTitle && bodyMatches < 2) {
+    return 0;
+  }
+
+  if (FRESHER_TITLE_PATTERN.test(title)) score += 5;
+  else if (FRESHER_BODY_PATTERN.test(bodyLower)) score += 2;
+  if (SENIOR_TITLE_PATTERN.test(title)) score -= 6;
+
+  const queryTokens = extractMatchTokens(query);
+  for (const tok of queryTokens) {
+    if (titleLower.includes(tok)) score += 3;
+    else if (bodyLower.includes(tok)) score += 1;
+  }
+
+  return score;
+}
+
+export function classifyRoleTypeHeuristic(title = '', description = '') {
+  const combined = `${title}\n${description.slice(0, 600)}`;
+  for (const pattern of SEMI_TECH_PATTERNS) {
+    if (pattern.test(combined)) {
+      return 'Semi-Tech';
+    }
+  }
+  return 'Tech';
+}
+
+export function normalizeJobUrl(rawUrl = '') {
+  const str = String(rawUrl || '').trim();
+  if (!str) return '';
+  try {
+    const parsed = new URL(str);
+    const cleanPath = parsed.pathname.replace(/\/+$/, '').toLowerCase();
+    return `${parsed.hostname.replace(/^www\./, '').toLowerCase()}${cleanPath}`;
+  } catch {
+    return str.toLowerCase().replace(/\/+$/, '');
+  }
+}
+
+export function normalizeTitleCompanyKey(title = '', company = '') {
+  const norm = (s) =>
+    String(s || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  return `${norm(title)}::${norm(company)}`;
+}
+
+export function deduplicateAgainstExisting(jobs = [], existingJobs = []) {
+  const seenUrls = new Set();
+  const seenKeys = new Set();
+
+  for (const job of existingJobs) {
+    const applyNorm = normalizeJobUrl(job.applyUrl);
+    const srcNorm = normalizeJobUrl(job.sourceUrl);
+    if (applyNorm) seenUrls.add(applyNorm);
+    if (srcNorm) seenUrls.add(srcNorm);
+    const key = normalizeTitleCompanyKey(job.title, job.company);
+    if (key !== '::') seenKeys.add(key);
+  }
+
+  const brandNew = [];
+  for (const job of jobs) {
+    const applyNorm = normalizeJobUrl(job.applyUrl);
+    const srcNorm = normalizeJobUrl(job.sourceUrl);
+    const key = normalizeTitleCompanyKey(job.title, job.company);
+
+    if ((applyNorm && seenUrls.has(applyNorm)) || (srcNorm && seenUrls.has(srcNorm))) {
+      continue;
+    }
+    if (key !== '::' && seenKeys.has(key)) {
+      continue;
+    }
+
+    if (applyNorm) seenUrls.add(applyNorm);
+    if (srcNorm) seenUrls.add(srcNorm);
+    if (key !== '::') seenKeys.add(key);
+    brandNew.push(job);
+  }
+
+  return brandNew;
+}
+
+export function makeJobId(seed) {
+  return crypto.createHash('sha1').update(String(seed)).digest('hex').slice(0, 12);
+}
+
+export function htmlToPlainText(html = '') {
+  return String(html)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '• ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+function extractBatchEligibility(text = '') {
+  const match = String(text).match(
+    /(?:batch|passing\s*out|graduates?|eligible)[^.\n]{0,60}(202[4-9](?:\s*[,/&\-–]\s*202[4-9])*)/i
+  );
+  if (match) return match[1].trim();
+  const years = String(text).match(/\b202[5-8]\b/g);
+  if (years && years.length) return [...new Set(years)].join(' / ') + ' Batch';
+  if (/b\.?\s?tech|b\.?\s?e\.?|fresher|intern/i.test(text)) return 'B.Tech / Fresher / Intern';
+  return 'Not specified';
+}
+
+function extractDeadline(text = '') {
+  const match = String(text).match(
+    /(?:last\s+date|deadline|apply\s+(?:before|by)|closing\s+date)\s*[:\-–]?\s*([A-Za-z0-9,\-\/\s]{4,28})/i
+  );
+  if (match && match[1]) {
+    return match[1].replace(/\s+/g, ' ').trim();
+  }
+  return '';
+}
+
+function extractCompanyFromOffCampusTitle(title = '') {
+  const clean = String(title || '').replace(/\s+/g, ' ').trim();
+  const m = clean.match(
+    /^([A-Z][A-Za-z0-9&.\- ]{1,32}?)\s+(?:Off\s*-?\s*Campus|Recruitment|Hiring|Drive|Careers?|Internship|Jobs?)\b/i
+  );
+  if (m && m[1]) return m[1].trim();
+  return clean.split(/\s+/).slice(0, 2).join(' ') || 'Indian Tech Company';
+}
+
+async function extractJobFromPage(page, url) {
+  await page.waitForTimeout(1200);
+
+  const raw = await page.evaluate(() => {
+    const pickText = (selectors) => {
+      for (const sel of selectors) {
+        const el = document.querySelector(sel);
+        if (el && el.textContent && el.textContent.trim()) {
+          return el.textContent.trim();
+        }
+      }
+      return '';
+    };
+
+    let jsonLdJob = null;
+    const ldScripts = Array.from(document.querySelectorAll('script[type="application/ld+json"]'));
+    for (const s of ldScripts) {
+      try {
+        const parsed = JSON.parse(s.textContent || '{}');
+        const nodes = Array.isArray(parsed)
+          ? parsed
+          : parsed['@graph']
+            ? parsed['@graph']
+            : [parsed];
+        for (const node of nodes) {
+          if (
+            node &&
+            (node['@type'] === 'JobPosting' ||
+              (Array.isArray(node['@type']) && node['@type'].includes('JobPosting')))
+          ) {
+            jsonLdJob = node;
+            break;
+          }
+        }
+      } catch {
+        // Ignore malformed JSON-LD
+      }
+      if (jsonLdJob) break;
+    }
+
+    const title =
+      pickText([
+        'h1.app-title',
+        'h1[data-testid="job-title"]',
+        '.posting-headline h2',
+        'h1.job-title',
+        '.profile_on_detail',
+        'h1.entry-title',
+        'h1',
+      ]) ||
+      document.querySelector('meta[property="og:title"]')?.getAttribute('content') ||
+      document.title ||
+      '';
+
+    const company =
+      pickText([
+        '.company-name',
+        '.company_name',
+        '[data-testid="company-name"]',
+        '.posting-categories .company',
+        '.topcard__org-name-link',
+        '[class*="companyName"]',
+      ]) ||
+      document.querySelector('meta[property="og:site_name"]')?.getAttribute('content') ||
+      '';
+
+    const location = pickText([
+      '.location',
+      '.location_link',
+      '[data-testid="location"]',
+      '.posting-categories .location',
+      '.topcard__flavor--bullet',
+      '[class*="location"]',
+    ]);
+
+    let applyHref = '';
+    const applyAnchor = Array.from(document.querySelectorAll('a[href]')).find((a) => {
+      const txt = (a.textContent || '').trim().toLowerCase();
+      const href = (a.href || '').toLowerCase();
+      return (
+        href.includes('joinsuperset.com') ||
+        txt === 'apply' ||
+        txt === 'apply now' ||
+        txt.includes('apply here') ||
+        txt.includes('apply link') ||
+        txt.includes('registration link') ||
+        txt.includes('apply for this job') ||
+        txt.includes('apply on company site')
+      );
+    });
+    if (applyAnchor) {
+      applyHref = applyAnchor.href;
+    }
+
+    const mainEl =
+      document.querySelector(
+        '#content, .internship_details, .detail_view, .entry-content, .post-content, .job-description, [data-testid="job-description"], .posting-page, main, article'
+      ) || document.body;
+
+    const clone = mainEl.cloneNode(true);
+    clone
+      .querySelectorAll('script, style, noscript, nav, footer, header, svg, button')
+      .forEach((el) => el.remove());
+
+    const bodyText = (clone.innerText || clone.textContent || '').trim();
+
+    return {
+      jsonLdJob,
+      title,
+      company,
+      location,
+      applyHref,
+      bodyText,
+      hostname: window.location.hostname,
+    };
+  });
+
+  let title = raw.title;
+  let company = raw.company;
+  let location = raw.location;
+  let description = raw.bodyText;
+  let applyUrl = raw.applyHref || url;
+
+  if (raw.jsonLdJob) {
+    const ld = raw.jsonLdJob;
+    if (ld.title) title = String(ld.title).trim();
+    if (ld.hiringOrganization?.name) {
+      company = String(ld.hiringOrganization.name).trim();
+    }
+    if (ld.jobLocation) {
+      const locObj = Array.isArray(ld.jobLocation) ? ld.jobLocation[0] : ld.jobLocation;
+      const addr = locObj?.address;
+      if (typeof addr === 'string') {
+        location = addr;
+      } else if (addr && typeof addr === 'object') {
+        location = [addr.addressLocality, addr.addressRegion, addr.addressCountry]
+          .filter(Boolean)
+          .join(', ');
+      }
+    }
+    if (ld.description) {
+      const ldDesc = htmlToPlainText(ld.description);
+      if (ldDesc.length > 120) {
+        description = ldDesc;
+      }
+    }
+  }
+
+  if (!company) {
+    company = extractCompanyFromOffCampusTitle(title) || raw.hostname.replace(/^www\./, '').split('.')[0];
+  }
+
+  const cleanDescription = description.replace(/\n{3,}/g, '\n\n').trim().slice(0, 14000);
+  const cleanTitle = (title || 'Untitled Role').replace(/\s+/g, ' ').trim();
+  const cleanLocation = (location || 'Not specified').replace(/\s+/g, ' ').trim();
+
+  return {
+    id: makeJobId(`${url}::${cleanTitle}`),
+    title: cleanTitle,
+    company: company.replace(/\s+/g, ' ').trim(),
+    location: cleanLocation,
+    batchEligibility: extractBatchEligibility(`${cleanTitle}\n${cleanDescription}`),
+    deadline: extractDeadline(cleanDescription),
+    roleType: classifyRoleTypeHeuristic(cleanTitle, cleanDescription),
+    applyUrl,
+    sourceUrl: url,
+    description: cleanDescription,
+    scrapedAt: new Date().toISOString(),
+  };
+}
+
+export async function scrapeJobUrl(url, externalBrowser = null) {
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(url);
+    if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+      throw new Error('Only http/https URLs are supported');
+    }
+  } catch (err) {
+    throw new Error(`Invalid job URL "${url}": ${err.message}`);
+  }
+
+  const ownsBrowser = !externalBrowser;
+  const browser =
+    externalBrowser ||
+    (await launchChromium({
+      headless: true,
+    }));
+
+  const context = await browser.newContext({
+    userAgent: DEFAULT_USER_AGENT,
+    viewport: { width: 1366, height: 850 },
+  });
+
+  const page = await context.newPage();
+  try {
+    await page.goto(parsedUrl.toString(), {
+      waitUntil: 'domcontentloaded',
+      timeout: 25000,
+    });
+    return await extractJobFromPage(page, parsedUrl.toString());
+  } finally {
+    await context.close();
+    if (ownsBrowser) {
+      await browser.close();
+    }
+  }
+}
+
+/**
+ * Dedicated Off-Campus & Superset Hiring scraper for Indian aggregator boards
+ * (onlinestudy4u.in, offcampusjobs4u.com, freshersvoice.com) + Superset discovery queries.
+ */
+async function fetchOffCampusAndSupersetJobs(browser, context, page, query, limit) {
+  const candidateLinks = [];
+  let rawCount = 0;
+
+  // 1. Scrape Indian off-campus aggregator blogs
+  for (const board of OFF_CAMPUS_AGGREGATOR_URLS) {
+    try {
+      await page.goto(board.url, { waitUntil: 'domcontentloaded', timeout: 18000 });
+      await page.waitForTimeout(1000);
+
+      const links = await page.evaluate((boardOrigin) => {
+        const anchors = Array.from(
+          document.querySelectorAll(
+            'article h2 a, article h3 a, .entry-title a, .post-title a, h2.title a, h3 a'
+          )
+        );
+        const seen = new Set();
+        const out = [];
+        for (const a of anchors) {
+          const href = a.href || '';
+          const title = (a.textContent || '').replace(/\s+/g, ' ').trim();
+          if (!href || !title || title.length < 10 || seen.has(href)) continue;
+          if (!href.startsWith('http') || href.includes('#')) continue;
+          if (/privacy|contact|about|disclaimer|terms|category|tag\//i.test(href)) continue;
+          seen.add(href);
+          out.push({ title, href, origin: boardOrigin });
+        }
+        return out.slice(0, 14);
+      }, board.name);
+
+      rawCount += links.length;
+      for (const item of links) {
+        if (NON_TECH_TITLE_PATTERNS.some((re) => re.test(item.title))) continue;
+        if (
+          /off\s*-?\s*campus|hiring|recruitment|intern|superset|software|developer|engineer|java|node|python|android|trainee|get|fresher|202[5-8]/i.test(
+            item.title
+          )
+        ) {
+          candidateLinks.push(item);
+        }
+      }
+    } catch (err) {
+      console.warn(`[Scraper][Superset/Off-Campus] Failed ${board.name}: ${err.message}`);
+    }
+  }
+
+  // 2. Discover direct Superset & off-campus URLs via DuckDuckGo HTML
+  for (const dork of SUPERSET_DORK_QUERIES) {
+    try {
+      await page.goto(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(dork)}`, {
+        waitUntil: 'domcontentloaded',
+        timeout: 15000,
+      });
+      const dorkLinks = await page.evaluate(() => {
+        return Array.from(document.querySelectorAll('a.result__a'))
+          .map((a) => ({
+            title: (a.textContent || '').replace(/\s+/g, ' ').trim(),
+            href: a.href || '',
+            origin: 'Superset Discovery',
+          }))
+          .filter((item) => item.href && item.title);
+      });
+      rawCount += dorkLinks.length;
+      for (const item of dorkLinks.slice(0, 6)) {
+        if (
+          /joinsuperset\.com|onlinestudy4u|offcampusjobs4u|freshersvoice/i.test(item.href) &&
+          !NON_TECH_TITLE_PATTERNS.some((re) => re.test(item.title))
+        ) {
+          candidateLinks.push(item);
+        }
+      }
+    } catch {
+      // Continue gracefully if DuckDuckGo rate-limits
+    }
+  }
+
+  const dedupedLinks = [];
+  const seenHrefs = new Set();
+  for (const item of candidateLinks) {
+    if (seenHrefs.has(item.href)) continue;
+    seenHrefs.add(item.href);
+    dedupedLinks.push(item);
+  }
+
+  const results = [];
+  const detailPage = await context.newPage();
+
+  try {
+    for (const item of dedupedLinks.slice(0, Math.min(limit * 2, 12))) {
+      if (results.length >= limit) break;
+      try {
+        await detailPage.goto(item.href, { waitUntil: 'domcontentloaded', timeout: 15000 });
+        await detailPage.waitForTimeout(800);
+
+        const extracted = await detailPage.evaluate(() => {
+          const contentEl =
+            document.querySelector('.entry-content, .post-content, article, main') || document.body;
+          const clone = contentEl.cloneNode(true);
+          clone.querySelectorAll('script, style, noscript, nav, footer, ins, .ads').forEach((e) => e.remove());
+          const text = (clone.innerText || '').trim();
+
+          const anchors = Array.from(contentEl.querySelectorAll('a[href]')).map((a) => ({
+            text: (a.textContent || '').replace(/\s+/g, ' ').trim(),
+            href: a.href || '',
+          }));
+
+          const supersetLink = anchors.find((a) => /joinsuperset\.com/i.test(a.href));
+          const careerLink = anchors.find(
+            (a) =>
+              /apply\s*(here|now|link|online)?|register|official\s*link|career/i.test(a.text) &&
+              !/onlinestudy4u|offcampusjobs4u|freshersvoice|whatsapp|telegram|youtube|instagram/i.test(
+                a.href
+              )
+          );
+
+          return {
+            text,
+            applyUrl: supersetLink?.href || careerLink?.href || '',
+            isSuperset: Boolean(supersetLink),
+          };
+        });
+
+        const desc = extracted.text || item.title;
+        if (scoreTechJob({ title: item.title, description: desc }, query) <= 0) continue;
+
+        const batchEligibility = extractBatchEligibility(`${item.title}\n${desc}`);
+        const deadline = extractDeadline(desc);
+        const company = extractCompanyFromOffCampusTitle(item.title);
+        const applyUrl = extracted.applyUrl || item.href;
+
+        const locMatch = desc.match(
+          /\b(Greater\s+Noida|Noida|Gurugram|Gurgaon|Delhi\s*NCR|Delhi|Bengaluru|Bangalore|Hyderabad|Pune|Mumbai|Chennai|Kolkata|Pan\s+India|Remote(?:\s+India)?)\b/i
+        );
+        const location = locMatch ? `${locMatch[1]}, India` : 'India (Off-Campus)';
+
+        results.push({
+          id: makeJobId(applyUrl || item.href),
+          title: item.title,
+          company,
+          location,
+          batchEligibility,
+          deadline,
+          stipend: extracted.isSuperset ? 'Superset Drive' : 'Off-Campus Drive',
+          source: extracted.isSuperset ? 'Superset' : `Off-Campus (${item.origin})`,
+          roleType: classifyRoleTypeHeuristic(item.title, desc),
+          applyUrl,
+          sourceUrl: item.href,
+          description: desc.slice(0, 14000),
+          scrapedAt: new Date().toISOString(),
+        });
+      } catch {
+        // Skip unreachable off-campus post
+      }
+    }
+  } finally {
+    await detailPage.close().catch(() => {});
+  }
+
+  console.log(
+    `[Scraper][Superset/Off-Campus] Raw links: ${rawCount} | Extracted drives: ${results.length}`
+  );
+  return { jobs: results, rawCount };
+}
+
+/**
+ * Scrapes Internshala's public internship and fresher job pages (India-only).
+ * Preserves unpaid and low-stipend openings.
+ */
+async function fetchInternshalaJobs(context, page, query, limit) {
+  const rawCards = [];
+
+  for (const boardUrl of INTERNSHALA_URLS) {
+    try {
+      await page.goto(boardUrl, { waitUntil: 'domcontentloaded', timeout: 25000 });
+      await page.waitForTimeout(1500);
+      await page.keyboard.press('Escape').catch(() => {});
+      await page
+        .evaluate(() => {
+          document.querySelector('#close_popup, .modal_close, #no_thanks')?.click?.();
+        })
+        .catch(() => {});
+
+      const cards = await page.evaluate(() => {
+        const nodes = Array.from(
+          document.querySelectorAll('.individual_internship, [id^="individual_internship_"]')
+        );
+        return nodes
+          .map((card) => {
+            const titleEl =
+              card.querySelector('h3.job-internship-name a, .job-internship-name, h3 a, .profile a') ||
+              card.querySelector('h3');
+            const companyEl = card.querySelector(
+              '.company-name, p.company-name, .company_name, .heading_6.company_name'
+            );
+            const locEls = Array.from(
+              card.querySelectorAll('.locations span a, .location_link, #location_names a, .locations a')
+            );
+            const stipendEl = card.querySelector('.stipend, span.stipend, [class*="stipend"], .salary');
+            const linkEl =
+              card.querySelector('a.view_detail_button, h3.job-internship-name a, h3 a') ||
+              card.querySelector('a[href*="/internship/detail/"], a[href*="/job/detail/"]');
+            const snippetEl = card.querySelector(
+              '.about_job .text, .internship_other_details_container, .other_details_container'
+            );
+
+            const rawTitle = (titleEl?.textContent || '').replace(/\s+/g, ' ').trim();
+            const company = (companyEl?.textContent || '')
+              .replace(/\bActively hiring\b/gi, '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            const location = locEls
+              .map((el) => (el.textContent || '').trim())
+              .filter(Boolean)
+              .join(', ');
+            const stipend = (stipendEl?.textContent || '').replace(/\s+/g, ' ').trim();
+            const cardText = (card.innerText || '').replace(/\s+/g, ' ').trim();
+            const hasPpoBadge = /job\s+offer|ppo|pre[-\s]?placement/i.test(cardText);
+            const href = linkEl?.href || card.getAttribute('data-href') || '';
+            const fullHref = href.startsWith('http')
+              ? href
+              : href.startsWith('/')
+                ? `https://internshala.com${href}`
+                : '';
+            const title =
+              fullHref.includes('/internship/') && !/\bintern/i.test(rawTitle)
+                ? `${rawTitle} Intern`
+                : rawTitle;
+            const snippet = (snippetEl?.textContent || cardText)
+              .replace(/\s+/g, ' ')
+              .trim();
+
+            return { title, company, location, stipend, hasPpoBadge, applyUrl: fullHref, snippet };
+          })
+          .filter((c) => c.title && c.applyUrl);
+      });
+
+      rawCards.push(...cards);
+    } catch (err) {
+      console.warn(`[Scraper][Internshala] Failed loading ${boardUrl}: ${err.message}`);
+    }
+  }
+
+  const dedupedCards = [];
+  const seenUrls = new Set();
+  for (const card of rawCards) {
+    if (seenUrls.has(card.applyUrl)) continue;
+    seenUrls.add(card.applyUrl);
+    if (isUnpaidOrFeeListing(card.title, card.stipend, card.snippet)) continue;
+    dedupedCards.push(card);
+  }
+
+  const techCards = dedupedCards.filter(
+    (card) =>
+      scoreTechJob(
+        {
+          title: card.title,
+          description: `${card.snippet} ${card.location} ${card.stipend}`,
+        },
+        query
+      ) > 0
+  );
+
+  const selected = techCards.slice(0, limit);
+  const results = [];
+  const detailPage = await context.newPage();
+
+  try {
+    for (const card of selected) {
+      let fullDescription = [
+        `Role: ${card.title}`,
+        `Company: ${card.company || 'Company on Internshala'}`,
+        `Location: ${card.location || 'India (Work from home)'}`,
+        card.stipend ? `Stipend / Salary: ${card.stipend}` : '',
+        card.snippet,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      try {
+        await detailPage.goto(card.applyUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+        await detailPage.waitForTimeout(800);
+        const detailData = await detailPage.evaluate(() => {
+          const descContainer = document.querySelector(
+            '.internship_details, #internship_details, .detail_view, .section_heading ~ .text-container'
+          );
+          const skills = Array.from(document.querySelectorAll('.round_tabs, .skill-tag'))
+            .map((el) => (el.textContent || '').trim())
+            .filter(Boolean);
+          const stipendText = (
+            document.querySelector('.stipend_container .item_body, .stipend')?.textContent || ''
+          )
+            .replace(/\s+/g, ' ')
+            .trim();
+          const rawText = (descContainer?.innerText || '').trim();
+          return { rawText, skills, stipendText };
+        });
+
+        if (detailData.rawText && detailData.rawText.length > 80) {
+          fullDescription = [
+            card.stipend || detailData.stipendText
+              ? `Stipend / Salary: ${detailData.stipendText || card.stipend}`
+              : '',
+            detailData.skills.length ? `Skills Required: ${detailData.skills.join(', ')}` : '',
+            detailData.rawText,
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+        }
+      } catch {
+        // Keep card snippet if detail page fails
+      }
+
+      if (isUnpaidOrFeeListing(card.title, card.stipend, fullDescription)) {
+        continue;
+      }
+
+      const locNormalized =
+        card.location && /work\s+from\s+home/i.test(card.location)
+          ? 'Remote (India)'
+          : card.location || 'India';
+
+      results.push({
+        id: makeJobId(card.applyUrl),
+        title: card.title,
+        company: card.company || 'Unknown Company',
+        location: locNormalized,
+        batchEligibility: extractBatchEligibility(fullDescription),
+        deadline: extractDeadline(fullDescription),
+        stipend: card.stipend || 'Paid - Not Disclosed',
+        hasPPO: Boolean(card.hasPpoBadge),
+        source: 'Internshala',
+        roleType: classifyRoleTypeHeuristic(card.title, fullDescription),
+        applyUrl: card.applyUrl,
+        sourceUrl: card.applyUrl,
+        description: fullDescription.slice(0, 14000),
+        scrapedAt: new Date().toISOString(),
+      });
+    }
+  } finally {
+    await detailPage.close().catch(() => {});
+  }
+
+  console.log(
+    `[Scraper][Internshala] Raw extracted: ${dedupedCards.length} | Passed tech filter: ${results.length}`
+  );
+  return { jobs: results, rawCount: dedupedCards.length };
+}
+
+/**
+ * Fetches India-only listings from Cutshort, India Greenhouse/Lever boards, and LinkedIn India.
+ */
+async function fetchIndiaTechBoards(browser, context, page, query, limit, location = '') {
+  const results = [];
+  let rawCount = 0;
+
+  // 1. Cutshort NCR / India
+  for (const url of CUTSHORT_INDIA_URLS) {
+    if (results.length >= limit) break;
+    try {
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 15000 });
+      await page.waitForTimeout(1200);
+      const cards = await page.evaluate(() => {
+        const links = Array.from(document.querySelectorAll('a[href*="/job/"]'));
+        const seen = new Set();
+        const out = [];
+        for (const a of links) {
+          if (!a.href || seen.has(a.href)) continue;
+          seen.add(a.href);
+          const card = a.closest('div[class*="Card"], article, section, div') || a.parentElement;
+          const text = (card?.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+          const title = (a.textContent || '').replace(/\s+/g, ' ').trim();
+          if (!title || title.length < 4) continue;
+          out.push({
+            title,
+            company: 'Startup on Cutshort',
+            location: /noida|gurugram|gurgaon|delhi|ncr/i.test(text) ? 'Delhi NCR, India' : 'India',
+            applyUrl: a.href,
+            snippet: text,
+          });
+        }
+        return out;
+      });
+      rawCount += cards.length;
+      for (const c of cards) {
+        const job = {
+          id: makeJobId(c.applyUrl || `${c.company}-${c.title}`),
+          title: c.title,
+          company: c.company,
+          location: c.location,
+          batchEligibility: extractBatchEligibility(c.snippet),
+          deadline: '',
+          stipend: '',
+          source: 'Cutshort',
+          roleType: classifyRoleTypeHeuristic(c.title, c.snippet),
+          applyUrl: c.applyUrl,
+          sourceUrl: c.applyUrl,
+          description: c.snippet.slice(0, 14000),
+          scrapedAt: new Date().toISOString(),
+        };
+        if (scoreTechJob(job, query) > 0 && isIndiaLocation(job.location, job.source, job.description)) {
+          results.push(job);
+        }
+      }
+    } catch {
+      // Continue gracefully
+    }
+  }
+
+  // 2. India-only ATS boards (Greenhouse & Lever)
+  for (const board of INDIA_GREENHOUSE_BOARDS) {
+    if (results.length >= limit) break;
+    try {
+      await page.goto(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`, {
+        waitUntil: 'domcontentloaded',
+        timeout: 8000,
+      });
+      const text = await page.evaluate(() => document.body.innerText || '');
+      const data = JSON.parse(text);
+      const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+      rawCount += jobs.length;
+
+      for (const item of jobs) {
+        const title = (item.title || 'Untitled Role').trim();
+        const desc = htmlToPlainText(item.content || '');
+        const loc = item.location?.name || '';
+        const applyUrl = item.absolute_url || '';
+        if (!isIndiaLocation(loc, 'Greenhouse', desc)) continue;
+        const job = {
+          id: makeJobId(applyUrl || `${board}-${title}`),
+          title,
+          company: board.charAt(0).toUpperCase() + board.slice(1),
+          location: loc,
+          batchEligibility: extractBatchEligibility(desc),
+          deadline: extractDeadline(desc),
+          stipend: '',
+          source: 'Greenhouse (India)',
+          roleType: classifyRoleTypeHeuristic(title, desc),
+          applyUrl,
+          sourceUrl: applyUrl,
+          description: desc.slice(0, 14000),
+          scrapedAt: new Date().toISOString(),
+        };
+        if (scoreTechJob(job, query) > 0) {
+          results.push(job);
+        }
+      }
+    } catch {
+      // Skip unavailable Greenhouse board
+    }
+  }
+
+  for (const companySlug of INDIA_LEVER_BOARDS) {
+    if (results.length >= limit) break;
+    try {
+      await page.goto(`https://api.lever.co/v0/postings/${companySlug}?mode=json`, {
+        waitUntil: 'domcontentloaded',
+        timeout: 8000,
+      });
+      const text = await page.evaluate(() => document.body.innerText || '');
+      const jobs = JSON.parse(text);
+      if (!Array.isArray(jobs)) continue;
+      rawCount += jobs.length;
+
+      for (const item of jobs) {
+        const title = (item.text || 'Untitled Role').trim();
+        const desc = htmlToPlainText(
+          `${item.description || ''}\n${(item.lists || []).map((l) => `${l.text}: ${l.content}`).join('\n')}`
+        );
+        const loc = item.categories?.location || '';
+        const applyUrl = item.applyUrl || item.hostedUrl || '';
+        if (!isIndiaLocation(loc, 'Lever', desc)) continue;
+        const job = {
+          id: makeJobId(applyUrl || `${companySlug}-${title}`),
+          title,
+          company: companySlug.charAt(0).toUpperCase() + companySlug.slice(1),
+          location: loc,
+          batchEligibility: extractBatchEligibility(desc),
+          deadline: extractDeadline(desc),
+          stipend: '',
+          source: 'Lever (India)',
+          roleType: classifyRoleTypeHeuristic(title, desc),
+          applyUrl,
+          sourceUrl: item.hostedUrl || applyUrl,
+          description: desc.slice(0, 14000),
+          scrapedAt: new Date().toISOString(),
+        };
+        if (scoreTechJob(job, query) > 0) {
+          results.push(job);
+        }
+      }
+    } catch {
+      // Skip unavailable Lever board
+    }
+  }
+
+  // 3. LinkedIn Public Guest Search strictly for India / Delhi NCR / Bengaluru
+  const liKeyword = buildBoardApiKeywordQuery(query);
+  const liLocations =
+    location && /ncr|delhi|noida|gurugram/i.test(location)
+      ? ['Delhi NCR, India']
+      : ['Delhi NCR, India', 'Bengaluru, India'];
+
+  for (const liLoc of liLocations) {
+    if (results.length >= limit) break;
+    try {
+      const liUrl = `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=${encodeURIComponent(
+        `${liKeyword} intern fresher`
+      )}&location=${encodeURIComponent(liLoc)}&start=0`;
+      await page.goto(liUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+      await page.waitForTimeout(900);
+
+      const cards = await page.evaluate(() => {
+        return Array.from(document.querySelectorAll('li, .base-card'))
+          .map((el) => {
+            const titleEl = el.querySelector('.base-search-card__title, h3');
+            const compEl = el.querySelector('.base-search-card__subtitle, h4');
+            const locEl = el.querySelector('.job-search-card__location');
+            const linkEl = el.querySelector('a.base-card__full-link, a[href*="/jobs/view/"]');
+            return {
+              title: (titleEl?.textContent || '').replace(/\s+/g, ' ').trim(),
+              company: (compEl?.textContent || '').replace(/\s+/g, ' ').trim(),
+              location: (locEl?.textContent || '').replace(/\s+/g, ' ').trim(),
+              applyUrl: linkEl?.href || '',
+            };
+          })
+          .filter((c) => c.title && c.applyUrl);
+      });
+
+      rawCount += cards.length;
+
+      for (const card of cards.slice(0, 4)) {
+        if (!isIndiaLocation(card.location, 'LinkedIn', card.title)) continue;
+        if (scoreTechJob({ title: card.title, description: `${card.title} ${card.location}` }, query) <= 0) {
+          continue;
+        }
+        let descText = `${card.title} at ${card.company} (${card.location})`;
+        try {
+          const detailPage = await context.newPage();
+          try {
+            await detailPage.goto(card.applyUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
+            await detailPage.waitForTimeout(700);
+            const extracted = await detailPage.evaluate(() => {
+              const el = document.querySelector('.show-more-less-html__markup, .description__text, main');
+              return (el?.innerText || '').trim();
+            });
+            if (extracted && extracted.length > 60) descText = extracted;
+          } finally {
+            await detailPage.close().catch(() => {});
+          }
+        } catch {
+          // Keep summary text
+        }
+
+        results.push({
+          id: makeJobId(card.applyUrl),
+          title: card.title,
+          company: card.company || 'Company on LinkedIn',
+          location: card.location || liLoc,
+          batchEligibility: extractBatchEligibility(descText),
+          deadline: extractDeadline(descText),
+          stipend: '',
+          source: 'LinkedIn (India)',
+          roleType: classifyRoleTypeHeuristic(card.title, descText),
+          applyUrl: card.applyUrl,
+          sourceUrl: card.applyUrl,
+          description: descText.slice(0, 14000),
+          scrapedAt: new Date().toISOString(),
+        });
+      }
+    } catch {
+      // LinkedIn guest endpoint may rate-limit intermittently
+    }
+  }
+
+  console.log(
+    `[Scraper][India Tech Boards] Raw extracted: ${rawCount} | Passed India+tech filter: ${results.length}`
+  );
+  return { jobs: results.slice(0, limit), rawCount };
+}
+
+/**
+ * Searches Naukri using the persistent Chromium browser profile (./browser-data),
+ * extracting salary/stipend, PPO signals, and Delhi NCR locations cleanly.
+ */
+export async function searchNaukri({
+  query = 'software developer intern',
+  location = '',
+  limit = 6,
+  existingJobs = [],
+} = {}) {
+  const maxResults = Math.min(Math.max(Number(limit) || 6, 1), 15);
+  const context = await getPersistentChromiumContext({
+    headless: false,
+    userAgent: DEFAULT_USER_AGENT,
+    viewport: { width: 1366, height: 850 },
+    args: ['--start-maximized'],
+  });
+
+  const slug = buildBoardApiKeywordQuery(query)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const urls = [...NAUKRI_URLS];
+  if (slug && !urls.some((u) => u.includes(`/${slug}-jobs`))) {
+    urls.unshift(`https://www.naukri.com/${slug}-jobs`);
+  }
+
+  const page = await context.newPage();
+  const rawCards = [];
+
+  try {
+    for (const url of urls.slice(0, 3)) {
+      try {
+        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 });
+        await page
+          .waitForSelector('.srp-jobtuple-wrapper, .cust-job-tuple, article.jobTuple', {
+            timeout: 8000,
+          })
+          .catch(() => {});
+        await page.waitForTimeout(1200);
+
+        const cards = await page.evaluate(() => {
+          const wrappers = Array.from(
+            document.querySelectorAll('.srp-jobtuple-wrapper, .cust-job-tuple, article.jobTuple')
+          );
+          return wrappers
+            .map((el) => {
+              const titleEl = el.querySelector('a.title');
+              const compEl = el.querySelector('a.comp-name, .comp-name');
+              const locEl = el.querySelector('.locWdth, .loc-wrap span[title], .loc-wrap span, [class*="loc"]');
+              const expEl = el.querySelector('.expwdth, .exp-wrap span[title], .exp-wrap span');
+              const salEl = el.querySelector('.sal-wrap span[title], .sal-wrap span, .sal');
+              const descEl = el.querySelector('.job-desc');
+              const tags = Array.from(el.querySelectorAll('.tags-gt li, .tag-li'))
+                .map((t) => (t.textContent || '').trim())
+                .filter(Boolean);
+
+              const readAttrOrText = (node) =>
+                ((node?.getAttribute?.('title') || node?.textContent || '')).replace(/\s+/g, ' ').trim();
+
+              return {
+                title: readAttrOrText(titleEl),
+                company: readAttrOrText(compEl),
+                location: readAttrOrText(locEl),
+                experience: readAttrOrText(expEl),
+                stipend: readAttrOrText(salEl),
+                snippet: (descEl?.textContent || '').replace(/\s+/g, ' ').trim(),
+                tags,
+                applyUrl: titleEl?.href || '',
+              };
+            })
+            .filter((c) => c.title && c.applyUrl);
+        });
+
+        rawCards.push(...cards);
+      } catch (err) {
+        console.warn(`[Scraper][Naukri] Failed loading ${url}: ${err.message}`);
+      }
+    }
+
+    const candidates = [];
+    const seen = new Set();
+    for (const card of rawCards) {
+      if (seen.has(card.applyUrl)) continue;
+      seen.add(card.applyUrl);
+      const desc = [
+        card.experience ? `Experience: ${card.experience}` : '',
+        card.stipend ? `Salary / Stipend: ${card.stipend}` : '',
+        card.tags.length ? `Skills: ${card.tags.join(', ')}` : '',
+        card.snippet,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      if (isUnpaidOrFeeListing(card.title, card.stipend, desc)) continue;
+
+      const job = enrichJobMetadata({
+        id: makeJobId(card.applyUrl),
+        title: card.title,
+        company: card.company || 'Company on Naukri',
+        location: card.location || 'India',
+        batchEligibility: extractBatchEligibility(desc),
+        deadline: extractDeadline(desc),
+        stipend: card.stipend || 'Paid - Not Disclosed',
+        source: 'Naukri',
+        roleType: classifyRoleTypeHeuristic(card.title, desc),
+        applyUrl: card.applyUrl,
+        sourceUrl: card.applyUrl,
+        description: desc.slice(0, 14000),
+        scrapedAt: new Date().toISOString(),
+      });
+
+      if (
+        scoreTechJob(job, query) > 0 &&
+        matchesLocationFilter(job.location, location, job.source, job.description)
+      ) {
+        candidates.push(job);
+      }
+    }
+
+    candidates.sort((a, b) => Number(b.isDelhiNCR) - Number(a.isDelhiNCR));
+    const deduped = deduplicateAgainstExisting(candidates, existingJobs);
+    console.log(
+      `[Scraper][Naukri] Raw extracted: ${rawCards.length} | Paid India tech: ${candidates.length} | Brand-new after dedupe: ${deduped.length}`
+    );
+    return { jobs: deduped.slice(0, maxResults), rawCount: rawCards.length, dedupedCount: deduped.length };
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+
+const WALK_IN_SEARCH_QUERIES = [
+  {
+    source: 'Reddit Walk-In',
+    q: '(site:reddit.com/r/developersIndia OR site:reddit.com/r/cscareerquestionsIN) ("walk-in" OR "walk in") (Noida OR Gurugram OR Delhi OR NCR OR Bengaluru OR fresher OR 2026 OR 2027)',
+  },
+  {
+    source: 'YouTube Walk-In',
+    q: 'site:youtube.com ("walk-in drive" OR "walk in interview") (Noida OR Gurugram OR Delhi OR India) (fresher OR 2026 OR 2027 OR software OR developer)',
+  },
+  {
+    source: 'Instagram Walk-In',
+    q: 'site:instagram.com ("walk-in drive" OR "walk in interview") (Noida OR Gurugram OR Delhi OR India) (fresher OR 2026 OR 2027 OR software)',
+  },
+  {
+    source: 'Walk-In Portal',
+    q: '(site:onlinestudy4u.in OR site:offcampusjobs4u.com OR site:freshersvoice.com OR site:freshersworld.com) ("walk-in" OR "walk in") (Noida OR Gurugram OR Delhi OR India) (2026 OR 2027 OR fresher OR software)',
+  },
+];
+
+function extractWalkInVenueAndDate(text = '') {
+  const venueMatch = String(text).match(
+    /(?:venue|location|address)\s*[:\-–]?\s*([^\n.]{6,90})/i
+  );
+  const ncrOrCityMatch = String(text).match(
+    /\b(Sector\s*\d+[^,\n]{0,40}(?:Noida|Gurugram|Gurgaon)?|Greater\s+Noida|Noida|Gurugram|Gurgaon|Delhi\s*NCR|New\s+Delhi|Delhi|Ghaziabad|Faridabad|Bengaluru|Hyderabad|Pune|Mumbai|Chennai)\b/i
+  );
+  const dateTimeMatch = String(text).match(
+    /(?:\b\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s*(?:202\d)?|\b\d{1,2}[\/\-]\d{1,2}[\/\-]202\d)(?:\s*[,@|\-–]?\s*\d{1,2}(?::\d{2})?\s*(?:AM|PM)(?:\s*[-–to]+\s*\d{1,2}(?::\d{2})?\s*(?:AM|PM))?)?/i
+  );
+
+  return {
+    venue: (venueMatch?.[1] || ncrOrCityMatch?.[0] || 'India (Check Source Link)').replace(/\s+/g, ' ').trim(),
+    driveDateTime: dateTimeMatch ? dateTimeMatch[0].replace(/\s+/g, ' ').trim() : 'Check Source Announcement',
+  };
+}
+
+/**
+ * Searches public web index snippets across Reddit, YouTube, Instagram, and Indian job blogs
+ * for recent Walk-In Drives in Delhi NCR & India for 2026/2027 freshers.
+ */
+export async function searchWalkInDrives({
+  query = 'walk-in drive software developer fresher',
+  location = 'Delhi NCR',
+  limit = 8,
+  existingJobs = [],
+  externalBrowser = null,
+} = {}) {
+  const maxResults = Math.min(Math.max(Number(limit) || 8, 1), 20);
+  const ownsBrowser = !externalBrowser;
+  const browser = externalBrowser || (await launchChromium({ headless: true }));
+  const context = await browser.newContext({
+    userAgent: DEFAULT_USER_AGENT,
+    viewport: { width: 1366, height: 850 },
+  });
+  const page = await context.newPage();
+
+  const rawSnippets = [];
+  const results = [];
+
+  try {
+    for (const item of WALK_IN_SEARCH_QUERIES) {
+      if (results.length >= maxResults) break;
+      try {
+        const searchQ = query && !/walk/i.test(query) ? `${item.q} ${buildBoardApiKeywordQuery(query)}` : item.q;
+        await page.goto(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(searchQ)}`, {
+          waitUntil: 'domcontentloaded',
+          timeout: 15000,
+        });
+        await page.waitForTimeout(700);
+
+        const entries = await page.evaluate(() => {
+          return Array.from(document.querySelectorAll('.result')).map((resEl) => {
+            const titleEl = resEl.querySelector('a.result__a');
+            const snippetEl = resEl.querySelector('.result__snippet');
+            return {
+              title: (titleEl?.textContent || '').replace(/\s+/g, ' ').trim(),
+              href: titleEl?.href || '',
+              snippet: (snippetEl?.textContent || '').replace(/\s+/g, ' ').trim(),
+            };
+          }).filter((e) => e.title && e.href);
+        });
+
+        rawSnippets.push(...entries);
+
+        for (const entry of entries) {
+          const combined = `${entry.title}\n${entry.snippet}`;
+          if (NON_TECH_TITLE_PATTERNS.some((re) => re.test(entry.title))) continue;
+          if (isUnpaidOrFeeListing(entry.title, '', entry.snippet)) continue;
+          if (!/walk[\s-]?in/i.test(combined)) continue;
+
+          const { venue, driveDateTime } = extractWalkInVenueAndDate(combined);
+          if (!isIndiaLocation(venue, 'Walk-In Portal', combined) && !INDIA_CITY_OR_COUNTRY_PATTERN.test(combined)) {
+            continue;
+          }
+          if (
+            location &&
+            !/all/i.test(location) &&
+            !matchesLocationFilter(venue, location, 'Walk-In Portal', combined)
+          ) {
+            continue;
+          }
+
+          const company = extractCompanyFromOffCampusTitle(entry.title);
+          const desc = [
+            `Walk-In Drive Source: ${item.source}`,
+            `Venue / City: ${venue}`,
+            `Drive Date & Time: ${driveDateTime}`,
+            `Eligibility: ${extractBatchEligibility(combined)}`,
+            '',
+            entry.snippet,
+          ].join('\n');
+
+          results.push(
+            enrichJobMetadata({
+              id: makeJobId(`walkin::${entry.href}`),
+              title: entry.title,
+              company,
+              location: venue,
+              venue,
+              driveDateTime,
+              batchEligibility: extractBatchEligibility(combined),
+              deadline: driveDateTime,
+              stipend: 'Paid - Walk-In Drive',
+              source: item.source,
+              isWalkIn: true,
+              roleType: classifyRoleTypeHeuristic(entry.title, combined),
+              applyUrl: entry.href,
+              sourceUrl: entry.href,
+              description: desc.slice(0, 14000),
+              scrapedAt: new Date().toISOString(),
+            })
+          );
+
+          if (results.length >= maxResults) break;
+        }
+      } catch (err) {
+        console.warn(`[Scraper][Walk-In][${item.source}] Failed: ${err.message}`);
+      }
+    }
+
+    const deduped = deduplicateAgainstExisting(results, existingJobs);
+    console.log(
+      `[Scraper][Walk-In Drives] Raw snippets: ${rawSnippets.length} | Brand-new walk-ins: ${deduped.length}`
+    );
+    return {
+      jobs: deduped.slice(0, maxResults),
+      rawCount: rawSnippets.length,
+    };
+  } finally {
+    await context.close();
+    if (ownsBrowser) {
+      await browser.close();
+    }
+  }
+}
+
+/**
+ * Searches Indeed India (in.indeed.com) using Playwright's persistent context (./browser-data)
+ * with realistic UA & viewport, extracting title, company, location, salary/stipend,
+ * direct apply URL, and full JD from the right-hand pane or detail page.
+ */
+export async function searchIndeedIndia({
+  query = 'software developer intern',
+  location = 'All India',
+  limit = 8,
+  existingJobs = [],
+} = {}) {
+  const maxResults = Math.min(Math.max(Number(limit) || 8, 1), 20);
+  const context = await getPersistentChromiumContext({
+    headless: false,
+    userAgent: DEFAULT_USER_AGENT,
+    viewport: { width: 1366, height: 850 },
+    args: ['--start-maximized'],
+  });
+
+  const targetUrls = [...INDEED_INDIA_URLS];
+  const kw = buildBoardApiKeywordQuery(query);
+  if (kw && kw !== 'software') {
+    const locParam =
+      location && !/all/i.test(location) ? location : 'Delhi NCR, India';
+    targetUrls.unshift(
+      `https://in.indeed.com/jobs?q=${encodeURIComponent(`${kw} intern fresher`)}&l=${encodeURIComponent(locParam)}&fromage=3`
+    );
+  }
+
+  const page = await context.newPage();
+  const detailPage = await context.newPage();
+  const rawCards = [];
+  const candidates = [];
+
+  try {
+    for (const searchUrl of targetUrls.slice(0, 2)) {
+      try {
+        await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 25000 });
+        await page
+          .waitForSelector('.job_seen_beacon, li.css-5lfssm, div[data-jk], td.resultContent', {
+            timeout: 8000,
+          })
+          .catch(() => {});
+        await page.waitForTimeout(1400);
+
+        // Dismiss occasional Indeed sign-in / cookie modal
+        await page.keyboard.press('Escape').catch(() => {});
+        await page
+          .evaluate(() => {
+            document.querySelector('button[aria-label="close"], button.icl-CloseButton')?.click?.();
+          })
+          .catch(() => {});
+
+        const cards = await page.evaluate(() => {
+          const nodes = Array.from(
+            document.querySelectorAll('.job_seen_beacon, td.resultContent, div[data-jk]')
+          );
+          const seen = new Set();
+          const out = [];
+
+          for (let idx = 0; idx < nodes.length; idx++) {
+            const card = nodes[idx];
+            const linkEl = card.querySelector('h2.jobTitle a, a[data-jk], a.jcs-JobTitle');
+            const jk =
+              linkEl?.getAttribute('data-jk') ||
+              card.getAttribute('data-jk') ||
+              (linkEl?.href || '').match(/[?&]jk=([a-zA-Z0-9]+)/)?.[1] ||
+              '';
+            const href = linkEl?.href || (jk ? `https://in.indeed.com/viewjob?jk=${jk}` : '');
+            if (!href || seen.has(href)) continue;
+            seen.add(href);
+
+            const title = (
+              card.querySelector('h2.jobTitle span[title], h2.jobTitle, a.jcs-JobTitle')?.textContent || ''
+            )
+              .replace(/\s+/g, ' ')
+              .trim();
+            const company = (
+              card.querySelector('[data-testid="company-name"], .companyName')?.textContent || ''
+            )
+              .replace(/\s+/g, ' ')
+              .trim();
+            const loc = (
+              card.querySelector('[data-testid="text-location"], .companyLocation')?.textContent || ''
+            )
+              .replace(/\s+/g, ' ')
+              .trim();
+            const salary = (
+              card.querySelector(
+                '.salary-snippet-container, [data-testid="attribute_snippet_testid"], .metadata.salary-snippet-container'
+              )?.textContent || ''
+            )
+              .replace(/\s+/g, ' ')
+              .trim();
+            const snippet = (
+              card.querySelector('.job-snippet, [class*="jobCardShelfContainer"]')?.textContent || ''
+            )
+              .replace(/\s+/g, ' ')
+              .trim();
+
+            if (!title) continue;
+            out.push({
+              title,
+              company: company || 'Company on Indeed India',
+              location: loc || 'India',
+              salary,
+              snippet,
+              jk,
+              href,
+            });
+          }
+          return out;
+        });
+
+        rawCards.push(...cards);
+
+        for (const card of cards) {
+          if (candidates.length >= maxResults * 2) break;
+          if (isUnpaidOrFeeListing(card.title, card.salary, card.snippet)) continue;
+          if (
+            !matchesLocationFilter(
+              card.location,
+              location,
+              'Indeed India',
+              `${card.title}\n${card.snippet}`
+            )
+          ) {
+            continue;
+          }
+          if (
+            scoreTechJob(
+              { title: card.title, description: `${card.snippet} ${card.location} ${card.salary}` },
+              query
+            ) <= 0
+          ) {
+            continue;
+          }
+
+          let fullDesc = [
+            card.salary ? `Salary / Stipend: ${card.salary}` : '',
+            card.snippet,
+          ]
+            .filter(Boolean)
+            .join('\n');
+          let applyUrl = card.href;
+
+          // 1) Try clicking card to extract from Indeed's right-hand job pane
+          if (card.jk) {
+            try {
+              const cardLink = page.locator(`a[data-jk="${card.jk}"], h2.jobTitle a[id*="${card.jk}"]`).first();
+              if (await cardLink.count()) {
+                await cardLink.click({ timeout: 3000 }).catch(() => {});
+                await page.waitForTimeout(900);
+                const paneData = await page.evaluate(() => {
+                  const descEl = document.querySelector(
+                    '#jobDescriptionText, .jobsearch-JobComponent-description, .jobsearch-jobDescriptionText'
+                  );
+                  const applyAnchor = document.querySelector(
+                    '#applyButtonLinkContainer a[href], a[href*="applystart"]'
+                  );
+                  return {
+                    text: (descEl?.innerText || '').trim(),
+                    applyHref: applyAnchor?.href || '',
+                  };
+                });
+                if (paneData.text && paneData.text.length > 80) {
+                  fullDesc = paneData.text;
+                }
+                if (paneData.applyHref) {
+                  applyUrl = paneData.applyHref;
+                }
+              }
+            } catch {
+              // Fall back to detail viewjob page
+            }
+          }
+
+          // 2) Fallback: open detail URL if right-hand pane text is still short
+          if (fullDesc.length < 100 && card.href) {
+            try {
+              await detailPage.goto(card.href, { waitUntil: 'domcontentloaded', timeout: 15000 });
+              await detailPage.waitForTimeout(900);
+              const detailData = await detailPage.evaluate(() => {
+                const descEl = document.querySelector(
+                  '#jobDescriptionText, .jobsearch-JobComponent-description, main'
+                );
+                const applyAnchor = document.querySelector(
+                  '#applyButtonLinkContainer a[href], a[href*="applystart"]'
+                );
+                return {
+                  text: (descEl?.innerText || '').trim(),
+                  applyHref: applyAnchor?.href || '',
+                };
+              });
+              if (detailData.text && detailData.text.length > 80) {
+                fullDesc = detailData.text;
+              }
+              if (detailData.applyHref) {
+                applyUrl = detailData.applyHref;
+              }
+            } catch {
+              // Keep card snippet
+            }
+          }
+
+          if (isUnpaidOrFeeListing(card.title, card.salary, fullDesc)) continue;
+
+          candidates.push(
+            enrichJobMetadata({
+              id: makeJobId(card.jk ? `indeed::${card.jk}` : card.href),
+              title: card.title,
+              company: card.company,
+              location: card.location,
+              batchEligibility: extractBatchEligibility(fullDesc),
+              deadline: extractDeadline(fullDesc),
+              stipend: card.salary || 'Paid - Not Disclosed',
+              source: 'Indeed India',
+              roleType: classifyRoleTypeHeuristic(card.title, fullDesc),
+              applyUrl,
+              sourceUrl: card.href,
+              description: fullDesc.slice(0, 14000),
+              scrapedAt: new Date().toISOString(),
+            })
+          );
+        }
+      } catch (err) {
+        console.warn(`[Scraper][Indeed India] Failed loading ${searchUrl}: ${err.message}`);
+      }
+    }
+
+    const brandNew = deduplicateAgainstExisting(candidates, existingJobs);
+    console.log(
+      `[Scraper][Indeed India] Raw extracted: ${rawCards.length} | Paid India tech: ${candidates.length} | Brand-new after dedupe: ${brandNew.length}`
+    );
+
+    return {
+      jobs: brandNew.slice(0, maxResults),
+      rawCount: rawCards.length,
+      dedupedCount: brandNew.length,
+    };
+  } finally {
+    await detailPage.close().catch(() => {});
+    await page.close().catch(() => {});
+  }
+}
+
+/**
+ * Searches India-only job, Superset off-campus, Indeed India, and Walk-In sources (strictly excluding
+ * foreign boards and unpaid/fee listings), heavily prioritizing Delhi NCR.
+ */
+export async function searchJobs({
+  query = 'Software Engineer Intern 2027',
+  location = 'All India',
+  limit = 10,
+  sources = {
+    supersetOffCampus: true,
+    internshala: true,
+    indeedIndia: true,
+    indiaTechBoards: true,
+    walkIns: true,
+    naukri: false,
+  },
+  existingJobs = [],
+} = {}) {
+  const maxResults = Math.min(Math.max(Number(limit) || 10, 1), 30);
+  const perSourceCap = Math.max(5, Math.ceil(maxResults * 0.75));
+  const techQuery = buildTechSearchQuery(query);
+
+  const useSuperset = sources?.supersetOffCampus !== false;
+  const useInternshala = sources?.internshala !== false;
+  const useIndeedIndia = sources?.indeedIndia !== false;
+  const useIndiaBoards = sources?.indiaTechBoards !== false && sources?.remoteBoards !== false;
+  const useWalkIns = sources?.walkIns !== false;
+  const useNaukri = Boolean(sources?.naukri);
+
+  const collected = [];
+  const warnings = [];
+  const sourceCounts = {};
+
+  const browser = await launchChromium({ headless: true });
+  const context = await browser.newContext({
+    userAgent: DEFAULT_USER_AGENT,
+    viewport: { width: 1366, height: 850 },
+  });
+  const page = await context.newPage();
+
+  try {
+    if (useSuperset) {
+      try {
+        const res = await fetchOffCampusAndSupersetJobs(browser, context, page, techQuery, perSourceCap);
+        collected.push(...res.jobs);
+        sourceCounts.supersetOffCampus = { raw: res.rawCount, filtered: res.jobs.length };
+      } catch (err) {
+        warnings.push(`Superset/Off-Campus fetch failed: ${err.message}`);
+      }
+    }
+
+    if (useInternshala) {
+      try {
+        const res = await fetchInternshalaJobs(context, page, techQuery, perSourceCap);
+        collected.push(...res.jobs);
+        sourceCounts.internshala = { raw: res.rawCount, filtered: res.jobs.length };
+      } catch (err) {
+        warnings.push(`Internshala fetch failed: ${err.message}`);
+      }
+    }
+
+    if (useIndeedIndia) {
+      try {
+        const res = await searchIndeedIndia({
+          query: techQuery,
+          location,
+          limit: perSourceCap,
+          existingJobs,
+        });
+        collected.push(...res.jobs);
+        sourceCounts.indeedIndia = {
+          raw: res.rawCount,
+          filtered: res.jobs.length,
+          afterDedupe: res.dedupedCount,
+        };
+      } catch (err) {
+        warnings.push(`Indeed India fetch failed: ${err.message}`);
+      }
+    }
+
+    if (useIndiaBoards) {
+      try {
+        const res = await fetchIndiaTechBoards(browser, context, page, techQuery, perSourceCap, location);
+        collected.push(...res.jobs);
+        sourceCounts.indiaTechBoards = { raw: res.rawCount, filtered: res.jobs.length };
+      } catch (err) {
+        warnings.push(`India Tech Boards fetch failed: ${err.message}`);
+      }
+    }
+
+    if (useWalkIns) {
+      try {
+        const res = await searchWalkInDrives({
+          query: techQuery,
+          location,
+          limit: Math.min(6, perSourceCap),
+          existingJobs,
+          externalBrowser: browser,
+        });
+        collected.push(...res.jobs);
+        sourceCounts.walkIns = { raw: res.rawCount, filtered: res.jobs.length };
+      } catch (err) {
+        warnings.push(`Walk-In Drives fetch failed: ${err.message}`);
+      }
+    }
+
+    if (useNaukri) {
+      try {
+        const res = await searchNaukri({
+          query: techQuery,
+          location,
+          limit: perSourceCap,
+          existingJobs,
+        });
+        collected.push(...res.jobs);
+        sourceCounts.naukri = {
+          raw: res.rawCount,
+          filtered: res.jobs.length,
+          afterDedupe: res.dedupedCount,
+        };
+      } catch (err) {
+        warnings.push(`Naukri fetch failed: ${err.message}`);
+      }
+    }
+
+    const scored = [];
+    for (const rawJob of collected) {
+      const job = enrichJobMetadata(rawJob);
+
+      // Strict Paid-Only & Fee Exclusion
+      if (isUnpaidOrFeeListing(job.title, job.stipendOrSalary, job.description)) continue;
+
+      let techScore = job.isWalkIn ? Math.max(8, scoreTechJob(job, techQuery)) : scoreTechJob(job, techQuery);
+      if (techScore <= 0) continue;
+      if (!matchesLocationFilter(job.location, location, job.source, `${job.title}\n${job.description}`)) {
+        continue;
+      }
+
+      // Delhi NCR Priority Weighting
+      if (job.isDelhiNCR) {
+        techScore += 8;
+      }
+      if (job.hasPPO) {
+        techScore += 3;
+      }
+      if (job.source === 'Superset' || String(job.source || '').startsWith('Off-Campus')) {
+        techScore += 4;
+      } else if (['Internshala', 'Indeed India', 'Naukri'].includes(job.source)) {
+        techScore += 2;
+      }
+
+      scored.push({ job, techScore });
+    }
+
+    scored.sort((a, b) => b.techScore - a.techScore);
+    const rankedJobs = scored.map((entry) => entry.job);
+    const dedupedNew = deduplicateAgainstExisting(rankedJobs, existingJobs);
+    const finalJobs = dedupedNew.slice(0, maxResults);
+
+    console.log(
+      `[Scraper] India-only paid collected: ${collected.length} | After existing dedupe: ${dedupedNew.length} | Returning: ${finalJobs.length}`,
+      JSON.stringify(sourceCounts)
+    );
+
+    return {
+      jobs: finalJobs,
+      warnings,
+      sourceCounts,
+    };
+  } finally {
+    await context.close();
+    await browser.close();
+  }
+}

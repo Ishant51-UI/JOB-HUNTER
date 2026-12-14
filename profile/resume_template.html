@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{NAME}} — Resume</title>
+  <style>
+    @page {
+      size: Letter;
+      margin: 0.36in 0.44in;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: "Calibri", "Segoe UI", Arial, Helvetica, sans-serif;
+      font-size: 9.3pt;
+      line-height: 1.32;
+      color: #161616;
+      background: #ffffff;
+    }
+
+    .resume-page {
+      width: 100%;
+      max-width: 7.62in;
+      margin: 0 auto;
+    }
+
+    header {
+      text-align: center;
+      padding-bottom: 6px;
+      margin-bottom: 7px;
+      border-bottom: 1.5px solid #1a1a1a;
+    }
+
+    header h1 {
+      font-size: 17.5pt;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      color: #111111;
+      text-transform: uppercase;
+      margin-bottom: 1px;
+    }
+
+    .headline {
+      font-size: 9.5pt;
+      font-weight: 600;
+      color: #2b2b2b;
+      margin-bottom: 2px;
+    }
+
+    .contact-line {
+      font-size: 8.6pt;
+      color: #333333;
+    }
+
+    .contact-line a {
+      color: #111111;
+      text-decoration: none;
+    }
+
+    section {
+      margin-bottom: 7px;
+    }
+
+    h2 {
+      font-size: 9.8pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #111111;
+      border-bottom: 1px solid #666666;
+      padding-bottom: 1.5px;
+      margin-bottom: 4px;
+    }
+
+    p {
+      margin-bottom: 2px;
+      text-align: left;
+    }
+
+    .edu-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 9pt;
+    }
+
+    .edu-table th {
+      text-align: left;
+      font-weight: 700;
+      color: #222222;
+      padding: 1px 4px 2px 0;
+      border-bottom: 0.75px solid #cccccc;
+      font-size: 8.6pt;
+    }
+
+    .edu-table td {
+      padding: 2px 4px 2px 0;
+      vertical-align: top;
+    }
+
+    .edu-table td:last-child,
+    .edu-table th:last-child {
+      text-align: right;
+      white-space: nowrap;
+      padding-right: 0;
+    }
+
+    .entry {
+      margin-bottom: 4.5px;
+    }
+
+    .entry-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 9.3pt;
+    }
+
+    .entry-meta {
+      font-weight: 600;
+      font-size: 8.7pt;
+      color: #333333;
+      white-space: nowrap;
+    }
+
+    ul {
+      padding-left: 15px;
+      margin-top: 1.5px;
+    }
+
+    li {
+      margin-bottom: 1.5px;
+    }
+
+    .skills-list {
+      list-style: none;
+      padding-left: 0;
+    }
+
+    .skills-list li {
+      margin-bottom: 1.8px;
+    }
+
+    .skill-cat {
+      font-weight: 700;
+      color: #111111;
+    }
+
+    .cert-list {
+      padding-left: 15px;
+    }
+
+    .page-footer {
+      margin-top: 6px;
+      padding-top: 3px;
+      border-top: 0.5px solid #dddddd;
+      display: flex;
+      justify-content: space-between;
+      font-size: 7.8pt;
+      color: #666666;
+    }
+  </style>
+</head>
+<body>
+  <div class="resume-page">
+    <header>
+      <h1>{{NAME}}</h1>
+      <div class="headline">{{HEADLINE}}</div>
+      <div class="contact-line">{{CONTACT_LINE}}</div>
+    </header>
+
+    <section>
+      <h2>Summary</h2>
+      <p>{{SUMMARY}}</p>
+    </section>
+
+    <section>
+      <h2>Education</h2>
+      {{EDUCATION_SECTION}}
+    </section>
+
+    <section>
+      <h2>Skills</h2>
+      {{SKILLS_SECTION}}
+    </section>
+
+    <section>
+      <h2>Technical Experience</h2>
+      {{EXPERIENCE_SECTION}}
+    </section>
+
+    <section>
+      <h2>Projects</h2>
+      {{PROJECTS_SECTION}}
+    </section>
+
+    <section>
+      <h2>Certifications</h2>
+      {{CERTIFICATIONS_SECTION}}
+    </section>
+
+    <footer class="page-footer">
+      <span>Ishant &mdash; Resume</span>
+      <span>Page 1 of 1</span>
+    </footer>
+  </div>
+</body>
+</html>
