@@ -104,7 +104,7 @@ function getAppBaseUrl(overrideUrl = '') {
  * falling back to nodemailer SMTP when running locally.
  */
 async function sendMailMessage({
-  fromName = 'Job Hunter Agent',
+  fromName = 'AI Job Hunter',
   to,
   replyTo,
   subject,
@@ -144,20 +144,32 @@ async function sendMailMessage({
     const res = await fetch(BREVO_API_URL, {
       method: 'POST',
       headers: {
-        accept: 'application/json',
-        'content-type': 'application/json',
         'api-key': process.env.BREVO_API_KEY.trim(),
+        'Content-Type': 'application/json',
+        accept: 'application/json',
       },
       body: JSON.stringify(payload),
     });
 
-    const data = await res.json().catch(() => ({}));
+    const rawBody = await res.text();
     if (!res.ok) {
-      throw new Error(`Brevo API error (${res.status}): ${data.message || JSON.stringify(data)}`);
+      throw new Error(`Brevo API error (${res.status}): ${rawBody || res.statusText}`);
     }
 
+    let data = {};
+    try {
+      data = rawBody ? JSON.parse(rawBody) : {};
+    } catch {
+      data = {};
+    }
+    const messageId = data.messageId || `brevo-${Date.now()}`;
+    console.log(
+      `[Mailer][Brevo] Delivered via HTTPS (status=${res.status}, messageId=${messageId}, to=${to})`
+    );
+
     return {
-      messageId: data.messageId || `brevo-${Date.now()}`,
+      messageId,
+      status: res.status,
       transport: 'brevo-https',
     };
   }
@@ -304,7 +316,7 @@ export async function sendNewJobsAlertEmail({
     </div>`;
 
   const info = await sendMailMessage({
-    fromName: 'Job Hunter Agent',
+    fromName: 'AI Job Hunter',
     to,
     subject,
     html,
@@ -312,6 +324,7 @@ export async function sendNewJobsAlertEmail({
 
   return {
     messageId: info.messageId,
+    status: info.status,
     transport: info.transport,
     to,
     jobCount: sortedJobs.length,
@@ -355,7 +368,7 @@ export async function sendHeartbeatEmail({
     </div>`;
 
   const info = await sendMailMessage({
-    fromName: 'Job Hunter Agent',
+    fromName: 'AI Job Hunter',
     to,
     subject: 'Job Hunter Hourly Update: No new jobs for this hour',
     html,
@@ -363,6 +376,7 @@ export async function sendHeartbeatEmail({
 
   return {
     messageId: info.messageId,
+    status: info.status,
     transport: info.transport,
     to,
     heartbeat: true,
@@ -418,6 +432,7 @@ export async function sendColdApplicationEmail({ toEmail, job, profile, pdfPath,
 
   return {
     messageId: info.messageId,
+    status: info.status,
     transport: info.transport,
     toEmail,
     fileName,
