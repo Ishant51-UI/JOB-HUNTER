@@ -516,6 +516,36 @@ textarea:focus {
   border: 1px solid rgba(230, 57, 70, 0.5);
 }
 
+.badge-tier-1 {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green);
+  border: 1px solid rgba(46, 196, 182, 0.55);
+}
+
+.badge-tier-2 {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  border: 1px solid rgba(244, 162, 97, 0.55);
+}
+
+.badge-tier-3 {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(161, 161, 170, 0.14);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
 .badge-stipend {
   font-size: 0.72rem;
   font-weight: 600;

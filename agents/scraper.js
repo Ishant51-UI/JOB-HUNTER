@@ -231,11 +231,127 @@ const GENERIC_QUERY_STOPWORDS = new Set([
   'anywhere',
 ]);
 
+export const SKILL_TIER_QUERIES = {
+  TIER_1_JAVA_WEB: [
+    'java developer',
+    'full stack developer',
+    'javascript developer',
+    'node js developer',
+    'web developer html css',
+    'software engineer fresher',
+    'android java developer',
+  ],
+  TIER_2_TESTING_QA: [
+    'software testing intern',
+    'qa engineer fresher',
+    'automation testing java',
+    'sdet fresher',
+  ],
+  TIER_3_PYTHON_LOW: ['python developer fresher'],
+};
+
+export const ORDERED_SKILL_QUERIES = [
+  ...SKILL_TIER_QUERIES.TIER_1_JAVA_WEB,
+  ...SKILL_TIER_QUERIES.TIER_2_TESTING_QA,
+  ...SKILL_TIER_QUERIES.TIER_3_PYTHON_LOW,
+];
+
+export const SKILL_TIER_LABELS = {
+  TIER_1_JAVA_WEB: 'Tier 1: Java / Web',
+  TIER_2_TESTING_QA: 'Tier 2: Testing / QA',
+  TIER_3_PYTHON_LOW: 'Tier 3: Python (Low Priority)',
+};
+
+export function getSkillTierRank(tier) {
+  if (tier === 'TIER_1_JAVA_WEB') return 3;
+  if (tier === 'TIER_2_TESTING_QA') return 2;
+  if (tier === 'TIER_3_PYTHON_LOW') return 1;
+  return 0;
+}
+
+/**
+ * Classifies a job into Ishant's 3-tier skill hierarchy:
+ * 1) TIER_1_JAVA_WEB (Java, JavaScript, HTML/CSS, Node.js, Express, MySQL, Full-Stack Web, Android Java)
+ * 2) TIER_2_TESTING_QA (Manual Testing, Automation Testing, QA Analyst, SDET)
+ * 3) TIER_3_PYTHON_LOW (Roles primarily requiring Python, Django, Flask, or Python ML/Data)
+ */
+export function classifySkillTierHeuristic(title = '', description = '') {
+  const titleStr = String(title || '');
+  const descStr = String(description || '').slice(0, 3000);
+  const qaTitleRe =
+    /\b(qa|sdet|quality\s+assurance|software\s+test(?:er|ing)?|test\s+engineer|automation\s+test(?:er|ing)?|manual\s+test(?:er|ing)?|api\s+test(?:er|ing)?|qa\s+analyst)\b/i;
+  const javaWebTitleRe =
+    /\b(java|javascript|typescript|html|css|node\.?js|express|full[-\s]?stack|frontend|front[-\s]?end|web\s+developer|backend\s+(?:developer|engineer|intern)|android|software\s+developer|software\s+engineer|sde|programmer|get|graduate\s+engineer)\b/i;
+  const pythonTitleRe =
+    /\b(python|django|flask|fastapi|ml\s+engineer|machine\s+learning|data\s+scientist|data\s+analyst|ai\s+engineer|computer\s+vision|nlp)\b/i;
+
+  if (qaTitleRe.test(titleStr)) {
+    return 'TIER_2_TESTING_QA';
+  }
+  if (javaWebTitleRe.test(titleStr) && !pythonTitleRe.test(titleStr)) {
+    return 'TIER_1_JAVA_WEB';
+  }
+  if (pythonTitleRe.test(titleStr) && !/\b(java|javascript|node\.?js|html|css|full[-\s]?stack|android)\b/i.test(titleStr)) {
+    return 'TIER_3_PYTHON_LOW';
+  }
+  if (qaTitleRe.test(descStr) && !/\b(java\s+developer|node\.?js|full[-\s]?stack|react|html5|css3)\b/i.test(titleStr)) {
+    return 'TIER_2_TESTING_QA';
+  }
+  if (
+    /\b(python|django|flask|fastapi|pytorch|tensorflow|scikit-learn|pandas|numpy)\b/i.test(descStr) &&
+    !/\b(java|javascript|node\.?js|express|html|css|mysql|android)\b/i.test(descStr)
+  ) {
+    return 'TIER_3_PYTHON_LOW';
+  }
+  if (javaWebTitleRe.test(titleStr)) {
+    return 'TIER_1_JAVA_WEB';
+  }
+  return 'TIER_1_JAVA_WEB';
+}
+
+export function compareJobsByPriority(a, b) {
+  const aEv = a?.evaluation || {};
+  const bEv = b?.evaluation || {};
+  const aPriority = Number(aEv.priorityScore ?? a?.priorityScore ?? aEv.fitScore ?? 0);
+  const bPriority = Number(bEv.priorityScore ?? b?.priorityScore ?? bEv.fitScore ?? 0);
+  if (bPriority !== aPriority) return bPriority - aPriority;
+
+  const tierDiff =
+    getSkillTierRank(bEv.skillTier || b?.skillTier) -
+    getSkillTierRank(aEv.skillTier || a?.skillTier);
+  if (tierDiff !== 0) return tierDiff;
+
+  const aNcr = Boolean(a?.isDelhiNCR || aEv.isDelhiNCR);
+  const bNcr = Boolean(b?.isDelhiNCR || bEv.isDelhiNCR);
+  if (aNcr !== bNcr) return aNcr ? -1 : 1;
+
+  const fitDiff = Number(bEv.fitScore || 0) - Number(aEv.fitScore || 0);
+  if (fitDiff !== 0) return fitDiff;
+
+  return String(b?.scrapedAt || '').localeCompare(String(a?.scrapedAt || ''));
+}
+
+function selectPrioritizedByTier(items, limit, getText = (x) => `${x.title || ''}\n${x.description || x.snippet || ''}`) {
+  const t1 = [];
+  const t2 = [];
+  const t3 = [];
+  for (const item of items) {
+    const tier = classifySkillTierHeuristic(item.title || '', getText(item));
+    if (tier === 'TIER_2_TESTING_QA') t2.push(item);
+    else if (tier === 'TIER_3_PYTHON_LOW') t3.push(item);
+    else t1.push(item);
+  }
+  return [...t1, ...t2, ...t3].slice(0, limit);
+}
+
+// Priority 1 (Java/JS/HTML/CSS/Node/Web/Android) -> Priority 2 (Testing/QA/SDET) -> Priority 3 (Python)
 const INTERNSHALA_URLS = [
-  'https://internshala.com/internships/web-development,java,javascript,node-js,python,android-app-development,software-development-internship/',
-  'https://internshala.com/internships/software-testing-internship/',
+  'https://internshala.com/internships/web-development,java,javascript,node-js,software-development-internship/',
+  'https://internshala.com/internships/android-app-development-internship/',
   'https://internshala.com/jobs/software-development-jobs-for-freshers/',
+  'https://internshala.com/internships/software-testing-internship/',
   'https://internshala.com/jobs/software-testing-jobs-for-freshers/',
+  'https://internshala.com/internships/python-internship/',
 ];
 
 const CUTSHORT_INDIA_URLS = [
@@ -254,9 +370,12 @@ const OFF_CAMPUS_AGGREGATOR_URLS = [
   { name: 'FreshersVoice', url: 'https://www.freshersvoice.com/', rssUrl: 'https://www.freshersvoice.com/feed/' },
 ];
 
+const CLOUD_TIER1_RSS_QUERY =
+  '("java developer" OR "full stack developer" OR "javascript developer" OR "node js developer" OR "web developer" OR "software engineer fresher" OR "android java developer") India 2027';
 const CLOUD_SUPERSET_RSS_QUERY = 'Superset off campus hiring 2027 India';
 const CLOUD_TESTING_RSS_QUERY =
-  '("QA" OR "SDET" OR "software testing" OR "automation tester" OR "BrowserStack" OR "LambdaTest" OR "TestingXperts" OR "Cigniti" OR "QASource" OR "Qualitest") (intern OR fresher OR hiring OR 2027) India';
+  '("software testing intern" OR "qa engineer fresher" OR "automation testing java" OR "sdet fresher" OR "BrowserStack" OR "LambdaTest" OR "TestingXperts" OR "Cigniti" OR "QASource") India';
+const CLOUD_PYTHON_RSS_QUERY = '"python developer fresher" (intern OR hiring OR 2027) India';
 const CLOUD_WALKIN_RSS_QUERY = 'walk-in drive (software developer OR QA OR testing) Noida OR Gurugram OR Delhi NCR';
 
 function buildGoogleNewsRssUrl(searchQuery) {
@@ -316,17 +435,31 @@ const SUPERSET_DORK_QUERIES = [
 ];
 
 const NAUKRI_URLS = [
-  'https://www.naukri.com/software-developer-fresher-jobs-in-delhi-ncr',
-  'https://www.naukri.com/software-developer-intern-jobs',
+  // Priority 1: Java / JS / HTML / CSS / Full-Stack Web / Android Java
   'https://www.naukri.com/java-developer-fresher-jobs',
+  'https://www.naukri.com/full-stack-developer-fresher-jobs',
+  'https://www.naukri.com/javascript-developer-fresher-jobs',
+  'https://www.naukri.com/node-js-developer-jobs',
+  'https://www.naukri.com/web-developer-html-css-jobs',
+  'https://www.naukri.com/software-developer-fresher-jobs-in-delhi-ncr',
+  'https://www.naukri.com/android-java-developer-jobs',
+  // Priority 2: Testing / QA / SDET
   'https://www.naukri.com/software-testing-fresher-jobs-in-delhi-ncr',
   'https://www.naukri.com/qa-engineer-intern-jobs',
+  'https://www.naukri.com/automation-testing-java-jobs',
+  'https://www.naukri.com/sdet-fresher-jobs',
+  // Priority 3 (Last): Python
+  'https://www.naukri.com/python-developer-fresher-jobs',
 ];
 
 const INDEED_INDIA_URLS = [
-  'https://in.indeed.com/jobs?q=software+developer+intern+OR+java+developer+fresher&l=Noida%2C+Uttar+Pradesh',
-  'https://in.indeed.com/jobs?q=full+stack+developer+fresher+2027&l=India&fromage=1',
-  'https://in.indeed.com/jobs?q=qa+engineer+OR+software+tester+intern+fresher&l=Delhi+NCR',
+  // Priority 1
+  'https://in.indeed.com/jobs?q=java+developer+OR+full+stack+developer+OR+javascript+developer+OR+node+js+developer&l=Delhi+NCR',
+  'https://in.indeed.com/jobs?q=web+developer+html+css+OR+software+engineer+fresher+OR+android+java+developer&l=India&fromage=1',
+  // Priority 2
+  'https://in.indeed.com/jobs?q=software+testing+intern+OR+qa+engineer+fresher+OR+automation+testing+java+OR+sdet+fresher&l=Delhi+NCR',
+  // Priority 3
+  'https://in.indeed.com/jobs?q=python+developer+fresher&l=India&fromage=1',
 ];
 
 const INDIA_GREENHOUSE_BOARDS = ['postman', 'groww', 'browserstack', 'lambdatest', 'testsigma', 'qualitest'];
@@ -386,6 +519,7 @@ export function extractCompensationAndPPO(stipendText = '', description = '', ti
 function enrichJobMetadata(job) {
   const comp = extractCompensationAndPPO(job.stipendOrSalary || job.stipend, job.description, job.title);
   const isDelhiNCR = isDelhiNcrLocation(job.location, `${job.title}\n${job.description}`);
+  const skillTier = job.skillTier || classifySkillTierHeuristic(job.title, job.description);
   return {
     ...job,
     stipendOrSalary: comp.stipendOrSalary,
@@ -393,9 +527,12 @@ function enrichJobMetadata(job) {
     hasPPO: Boolean(job.hasPPO || comp.hasPPO),
     ppoDetails: job.ppoDetails || comp.ppoDetails,
     isDelhiNCR,
-    isTestingRole: TESTING_ROLE_OR_COMPANY_PATTERN.test(
-      `${job.title || ''}\n${job.company || ''}\n${String(job.description || '').slice(0, 1200)}`
-    ),
+    skillTier,
+    isTestingRole:
+      skillTier === 'TIER_2_TESTING_QA' ||
+      TESTING_ROLE_OR_COMPANY_PATTERN.test(
+        `${job.title || ''}\n${job.company || ''}\n${String(job.description || '').slice(0, 1200)}`
+      ),
     normalizedUrl: normalizeJobUrl(job.applyUrl || job.sourceUrl),
     dedupeKey: normalizeTitleCompanyKey(job.title, job.company),
   };
@@ -1124,19 +1261,26 @@ async function fetchOffCampusAndSupersetJobs(browser, context, page, query, limi
     }
   }
 
-  // 2. Discover direct Superset & off-campus URLs (Google News RSS in cloud mode, DuckDuckGo locally)
+  // 2. Discover direct Superset & off-campus URLs ordered by Skill Tier (Priority 1 -> Priority 2 -> Priority 3)
   if (!page) {
-    try {
-      const supersetRssUrl = buildGoogleNewsRssUrl(CLOUD_SUPERSET_RSS_QUERY);
-      const newsItems = await fetchRssItems(supersetRssUrl, 'Google News (Superset)', 15000);
-      rawCount += newsItems.length;
-      for (const item of newsItems.slice(0, 10)) {
-        if (!NON_TECH_TITLE_PATTERNS.some((re) => re.test(item.title))) {
-          candidateLinks.push(item);
+    const offCampusRssList = [
+      { url: buildGoogleNewsRssUrl(CLOUD_SUPERSET_RSS_QUERY), label: 'Google News (Superset)', tierCap: 8 },
+      { url: buildGoogleNewsRssUrl(CLOUD_TIER1_RSS_QUERY), label: 'Google News (Tier 1 Java/Web)', tierCap: 8 },
+      { url: buildGoogleNewsRssUrl(CLOUD_TESTING_RSS_QUERY), label: 'Google News (Tier 2 QA/Testing)', tierCap: 6 },
+      { url: buildGoogleNewsRssUrl(CLOUD_PYTHON_RSS_QUERY), label: 'Google News (Tier 3 Python)', tierCap: 3 },
+    ];
+    for (const feed of offCampusRssList) {
+      try {
+        const newsItems = await fetchRssItems(feed.url, feed.label, 15000);
+        rawCount += newsItems.length;
+        for (const item of newsItems.slice(0, feed.tierCap)) {
+          if (!NON_TECH_TITLE_PATTERNS.some((re) => re.test(item.title))) {
+            candidateLinks.push(item);
+          }
         }
+      } catch (err) {
+        console.warn(`[Scraper][Superset/Off-Campus] ${feed.label} RSS failed: ${err.message}`);
       }
-    } catch (err) {
-      console.warn(`[Scraper][Superset/Off-Campus] Google News RSS failed: ${err.message}`);
     }
   } else {
     for (const dork of SUPERSET_DORK_QUERIES) {
@@ -1159,13 +1303,19 @@ async function fetchOffCampusAndSupersetJobs(browser, context, page, query, limi
     }
   }
 
-  const dedupedLinks = [];
+  const dedupedLinksRaw = [];
   const seenHrefs = new Set();
   for (const item of candidateLinks) {
     if (seenHrefs.has(item.href)) continue;
     seenHrefs.add(item.href);
-    dedupedLinks.push(item);
+    dedupedLinksRaw.push(item);
   }
+  // Collect Priority 1 & Priority 2 candidates ahead of Priority 3
+  const dedupedLinks = selectPrioritizedByTier(
+    dedupedLinksRaw,
+    Math.min(limit * 2, 14),
+    (it) => `${it.title}\n${it.contentText || ''}`
+  );
 
   const results = [];
   const detailPage = context ? await context.newPage() : null;
@@ -1374,7 +1524,11 @@ async function fetchInternshalaJobs(context, page, query, limit) {
       ) > 0
   );
 
-  const selected = techCards.slice(0, limit);
+  const selected = selectPrioritizedByTier(
+    techCards,
+    limit,
+    (card) => `${card.snippet || ''} ${card.location || ''} ${card.stipend || ''}`
+  );
   const results = [];
   const detailPage = context ? await context.newPage() : null;
 
@@ -1671,88 +1825,96 @@ async function fetchIndiaTechBoards(browser, context, page, query, limit, locati
     })
   );
 
-  // 3. LinkedIn Public Guest Search strictly for India / Delhi NCR / Bengaluru
-  const liKeyword = buildBoardApiKeywordQuery(query);
+  // 3. LinkedIn Public Guest Search ordered by Skill Tier (Priority 1 -> Priority 2 -> Priority 3)
+  const customKw = buildBoardApiKeywordQuery(query);
+  const liQueries = [...SKILL_TIER_QUERIES.TIER_1_JAVA_WEB.slice(0, 4), ...SKILL_TIER_QUERIES.TIER_2_TESTING_QA.slice(0, 2), ...SKILL_TIER_QUERIES.TIER_3_PYTHON_LOW];
+  if (customKw && customKw !== 'software' && !liQueries.includes(customKw)) {
+    liQueries.unshift(customKw);
+  }
   const liLocations =
     location && /ncr|delhi|noida|gurugram/i.test(location)
       ? ['Delhi NCR, India']
       : ['Delhi NCR, India', 'Bengaluru, India'];
 
-  for (const liLoc of liLocations) {
-    if (results.length >= limit) break;
-    try {
-      const liUrl = `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=${encodeURIComponent(
-        `${liKeyword} intern fresher`
-      )}&location=${encodeURIComponent(liLoc)}&start=0`;
+  for (const liKw of liQueries.slice(0, 5)) {
+    if (results.length >= limit * 2) break;
+    for (const liLoc of liLocations) {
+      if (results.length >= limit * 2) break;
+      try {
+        const liUrl = `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=${encodeURIComponent(
+          `${liKw} intern fresher`
+        )}&location=${encodeURIComponent(liLoc)}&start=0`;
 
-      let html = '';
-      if (page) {
-        await page.goto(liUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
-        await page.waitForTimeout(900);
-        html = await page.content();
-      } else {
-        html = await fetchPageHtml(liUrl, 12000);
-      }
-
-      const cards = parseLinkedInCardsHtml(html);
-      rawCount += cards.length;
-
-      for (const card of cards.slice(0, 4)) {
-        if (!isIndiaLocation(card.location, 'LinkedIn', card.title)) continue;
-        if (scoreTechJob({ title: card.title, description: `${card.title} ${card.location}` }, query) <= 0) {
-          continue;
+        let html = '';
+        if (page) {
+          await page.goto(liUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+          await page.waitForTimeout(900);
+          html = await page.content();
+        } else {
+          html = await fetchPageHtml(liUrl, 12000);
         }
-        let descText = `${card.title} at ${card.company} (${card.location})`;
-        try {
-          let detailHtml = '';
-          if (context) {
-            const detailPage = await context.newPage();
-            try {
-              await detailPage.goto(card.applyUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
-              await detailPage.waitForTimeout(700);
-              detailHtml = await detailPage.content();
-            } finally {
-              await detailPage.close().catch(() => {});
-            }
-          } else {
-            detailHtml = await fetchPageHtml(card.applyUrl, 10000);
+
+        const cards = parseLinkedInCardsHtml(html);
+        rawCount += cards.length;
+
+        for (const card of cards.slice(0, 3)) {
+          if (!isIndiaLocation(card.location, 'LinkedIn', card.title)) continue;
+          if (scoreTechJob({ title: card.title, description: `${card.title} ${card.location}` }, query) <= 0) {
+            continue;
           }
-          const $d = cheerio.load(detailHtml);
-          const extracted = $d('.show-more-less-html__markup, .description__text, main')
-            .first()
-            .text()
-            .replace(/\s+/g, ' ')
-            .trim();
-          if (extracted && extracted.length > 60) descText = extracted;
-        } catch {
-          // Keep summary text
-        }
+          let descText = `${card.title} at ${card.company} (${card.location})`;
+          try {
+            let detailHtml = '';
+            if (context) {
+              const detailPage = await context.newPage();
+              try {
+                await detailPage.goto(card.applyUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
+                await detailPage.waitForTimeout(700);
+                detailHtml = await detailPage.content();
+              } finally {
+                await detailPage.close().catch(() => {});
+              }
+            } else {
+              detailHtml = await fetchPageHtml(card.applyUrl, 10000);
+            }
+            const $d = cheerio.load(detailHtml);
+            const extracted = $d('.show-more-less-html__markup, .description__text, main')
+              .first()
+              .text()
+              .replace(/\s+/g, ' ')
+              .trim();
+            if (extracted && extracted.length > 60) descText = extracted;
+          } catch {
+            // Keep summary text
+          }
 
-        results.push({
-          id: makeJobId(card.applyUrl),
-          title: card.title,
-          company: card.company || 'Company on LinkedIn',
-          location: card.location || liLoc,
-          batchEligibility: extractBatchEligibility(descText),
-          deadline: extractDeadline(descText),
-          stipend: '',
-          source: 'LinkedIn (India)',
-          roleType: classifyRoleTypeHeuristic(card.title, descText),
-          applyUrl: card.applyUrl,
-          sourceUrl: card.applyUrl,
-          description: descText.slice(0, 14000),
-          scrapedAt: new Date().toISOString(),
-        });
+          results.push({
+            id: makeJobId(card.applyUrl),
+            title: card.title,
+            company: card.company || 'Company on LinkedIn',
+            location: card.location || liLoc,
+            batchEligibility: extractBatchEligibility(descText),
+            deadline: extractDeadline(descText),
+            stipend: '',
+            source: 'LinkedIn (India)',
+            roleType: classifyRoleTypeHeuristic(card.title, descText),
+            applyUrl: card.applyUrl,
+            sourceUrl: card.applyUrl,
+            description: descText.slice(0, 14000),
+            scrapedAt: new Date().toISOString(),
+          });
+        }
+      } catch {
+        // LinkedIn guest endpoint may rate-limit intermittently
       }
-    } catch {
-      // LinkedIn guest endpoint may rate-limit intermittently
     }
   }
 
+  const prioritizedBoards = selectPrioritizedByTier(results, limit);
   console.log(
-    `[Scraper][India Tech Boards] Raw extracted: ${rawCount} | Passed India+tech filter: ${results.length}`
+    `[Scraper][India Tech Boards] Raw extracted: ${rawCount} | Passed India+tech filter: ${prioritizedBoards.length}`
   );
-  return { jobs: results.slice(0, limit), rawCount };
+  return { jobs: prioritizedBoards, rawCount };
 }
 
 /**
@@ -1793,7 +1955,7 @@ export async function searchNaukri({
   const rawCards = [];
 
   try {
-    for (const url of urls.slice(0, 4)) {
+    for (const url of urls.slice(0, 6)) {
       try {
         await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 });
         await page
@@ -1882,8 +2044,13 @@ export async function searchNaukri({
       }
     }
 
-    candidates.sort((a, b) => Number(b.isDelhiNCR) - Number(a.isDelhiNCR));
-    const deduped = deduplicateAgainstExisting(candidates, existingJobs);
+    const prioritizedNaukri = selectPrioritizedByTier(candidates, candidates.length);
+    prioritizedNaukri.sort((a, b) => {
+      const tierDiff = getSkillTierRank(b.skillTier) - getSkillTierRank(a.skillTier);
+      if (tierDiff !== 0) return tierDiff;
+      return Number(b.isDelhiNCR) - Number(a.isDelhiNCR);
+    });
+    const deduped = deduplicateAgainstExisting(prioritizedNaukri, existingJobs);
     console.log(
       `[Scraper][Naukri] Raw extracted: ${rawCards.length} | Paid India tech: ${candidates.length} | Brand-new after dedupe: ${deduped.length}`
     );
@@ -2250,10 +2417,15 @@ export async function searchIndeedIndia({
 
   try {
     if (!page) {
-      // Cloud/Render mode: in.indeed.com blocks raw fetch with 403, so pull Google News RSS via cheerio XML mode
-      const cloudRssQueries = [CLOUD_SUPERSET_RSS_QUERY, CLOUD_TESTING_RSS_QUERY];
-      if (kw && kw !== 'software') {
-        cloudRssQueries.push(`${kw} intern OR fresher hiring 2027 India`);
+      // Cloud/Render mode: in.indeed.com blocks raw fetch with 403, so pull Google News RSS ordered Tier 1 -> Tier 2 -> Tier 3
+      const cloudRssQueries = [
+        CLOUD_TIER1_RSS_QUERY,
+        CLOUD_SUPERSET_RSS_QUERY,
+        CLOUD_TESTING_RSS_QUERY,
+        CLOUD_PYTHON_RSS_QUERY,
+      ];
+      if (kw && kw !== 'software' && !ORDERED_SKILL_QUERIES.includes(kw)) {
+        cloudRssQueries.unshift(`${kw} intern OR fresher hiring 2027 India`);
       }
 
       for (const rssQ of cloudRssQueries) {
@@ -2308,7 +2480,7 @@ export async function searchIndeedIndia({
         }
       }
     } else {
-      for (const searchUrl of targetUrls.slice(0, 3)) {
+      for (const searchUrl of targetUrls.slice(0, 4)) {
         try {
           await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 25000 });
           await page
@@ -2413,7 +2585,13 @@ export async function searchIndeedIndia({
       }
     }
 
-    const brandNew = deduplicateAgainstExisting(candidates, existingJobs);
+    const prioritizedCandidates = selectPrioritizedByTier(candidates, candidates.length);
+    prioritizedCandidates.sort((a, b) => {
+      const tierDiff = getSkillTierRank(b.skillTier) - getSkillTierRank(a.skillTier);
+      if (tierDiff !== 0) return tierDiff;
+      return Number(b.isDelhiNCR) - Number(a.isDelhiNCR);
+    });
+    const brandNew = deduplicateAgainstExisting(prioritizedCandidates, existingJobs);
     console.log(
       `[Scraper][Indeed India] Raw extracted: ${rawCards.length} | Paid India tech: ${candidates.length} | Brand-new after dedupe: ${brandNew.length}`
     );
@@ -2575,9 +2753,15 @@ export async function searchJobs({
         continue;
       }
 
-      // Delhi NCR Priority Weighting
+      // Skill-Tier Weighting + Delhi NCR Boost (Tier 1 & Tier 2 collected before filling remaining slots with Tier 3)
+      let tierBonus = 0;
+      if (job.skillTier === 'TIER_1_JAVA_WEB') tierBonus = 25;
+      else if (job.skillTier === 'TIER_2_TESTING_QA') tierBonus = 10;
+      else if (job.skillTier === 'TIER_3_PYTHON_LOW') tierBonus = -15;
+
+      techScore += tierBonus;
       if (job.isDelhiNCR) {
-        techScore += 8;
+        techScore += 15;
       }
       if (job.hasPPO) {
         techScore += 3;
@@ -2591,8 +2775,11 @@ export async function searchJobs({
       scored.push({ job, techScore });
     }
 
-    scored.sort((a, b) => b.techScore - a.techScore);
-    const rankedJobs = scored.map((entry) => entry.job);
+    const tier1Group = scored.filter((s) => s.job.skillTier === 'TIER_1_JAVA_WEB').sort((a, b) => b.techScore - a.techScore);
+    const tier2Group = scored.filter((s) => s.job.skillTier === 'TIER_2_TESTING_QA').sort((a, b) => b.techScore - a.techScore);
+    const tier3Group = scored.filter((s) => s.job.skillTier === 'TIER_3_PYTHON_LOW').sort((a, b) => b.techScore - a.techScore);
+
+    const rankedJobs = [...tier1Group, ...tier2Group, ...tier3Group].map((entry) => entry.job);
     const dedupedNew = deduplicateAgainstExisting(rankedJobs, existingJobs);
     const finalJobs = dedupedNew.slice(0, maxResults);
 

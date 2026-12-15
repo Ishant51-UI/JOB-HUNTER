@@ -5,7 +5,42 @@ import {
   isUnpaidOrFeeListing,
   extractCompensationAndPPO,
   isDelhiNcrLocation,
+  classifySkillTierHeuristic,
 } from './scraper.js';
+
+const VALID_SKILL_TIERS = new Set([
+  'TIER_1_JAVA_WEB',
+  'TIER_2_TESTING_QA',
+  'TIER_3_PYTHON_LOW',
+]);
+
+export function computeSkillTierAndPriorityScore({
+  baseFitScore = 0,
+  requestedTier = '',
+  title = '',
+  description = '',
+  isDelhiNCR = false,
+  eligible = true,
+}) {
+  const skillTier = VALID_SKILL_TIERS.has(requestedTier)
+    ? requestedTier
+    : classifySkillTierHeuristic(title, description);
+
+  if (!eligible) {
+    return { skillTier, priorityScore: 0 };
+  }
+
+  let tierDelta = 0;
+  if (skillTier === 'TIER_1_JAVA_WEB') tierDelta = 25;
+  else if (skillTier === 'TIER_2_TESTING_QA') tierDelta = 10;
+  else if (skillTier === 'TIER_3_PYTHON_LOW') tierDelta = -15;
+
+  const ncrBoost = isDelhiNCR ? 15 : 0;
+  const rawPriority = Number(baseFitScore || 0) + tierDelta + ncrBoost;
+  const priorityScore = Math.max(0, Math.min(100, Math.round(rawPriority)));
+
+  return { skillTier, priorityScore };
+}
 
 const EVALUATION_SCHEMA = {
   type: Type.OBJECT,
@@ -26,9 +61,20 @@ const EVALUATION_SCHEMA = {
       description:
         "Classify as 'Semi-Tech' for Forward Deployed Engineer, Solutions Engineer, Technical Analyst, Sales/Customer Engineer; otherwise 'Tech'.",
     },
+    skillTier: {
+      type: Type.STRING,
+      enum: ['TIER_1_JAVA_WEB', 'TIER_2_TESTING_QA', 'TIER_3_PYTHON_LOW'],
+      description:
+        "TIER_1_JAVA_WEB for Java/JS/HTML/CSS/Node.js/Express/MySQL/Full-Stack Web/Android Java; TIER_2_TESTING_QA for Manual/Automation Testing, QA Analyst, SDET; TIER_3_PYTHON_LOW for roles primarily requiring Python, Django, Flask, or Python ML/Data.",
+    },
     fitScore: {
       type: Type.INTEGER,
-      description: 'Overall fit score from 0 to 100 based on skills, projects, and role alignment.',
+      description: 'Base match score from 0 to 100 based on skills, projects, and role alignment.',
+    },
+    priorityScore: {
+      type: Type.INTEGER,
+      description:
+        'Weighted priority score (0-100): fitScore +25 (TIER_1_JAVA_WEB), +10 (TIER_2_TESTING_QA), -15 (TIER_3_PYTHON_LOW), plus +15 if isDelhiNCR is true, clamped 0-100.',
     },
     stipendOrSalary: {
       type: Type.STRING,
@@ -80,7 +126,9 @@ const EVALUATION_SCHEMA = {
     'eligible',
     'rejectionReason',
     'roleCategory',
+    'skillTier',
     'fitScore',
+    'priorityScore',
     'stipendOrSalary',
     'hasPPO',
     'ppoDetails',
@@ -106,11 +154,14 @@ export async function evaluateJob(job, profile) {
     !isIndiaLocation(loc, job.source || '', `${job.title}\n${job.description || ''}`);
 
   if (hasExplicitForeignOrNonIndiaLoc) {
+    const earlyTier = classifySkillTierHeuristic(job.title, job.description);
     return {
       eligible: false,
       rejectionReason: `Outside India (${loc}). Strict India-only filter active.`,
       roleCategory: job.roleType === 'Semi-Tech' ? 'Semi-Tech' : 'Tech',
+      skillTier: earlyTier,
       fitScore: 0,
+      priorityScore: 0,
       stipendOrSalary: job.stipendOrSalary || job.stipend || '',
       hasPPO: false,
       ppoDetails: '',
@@ -127,11 +178,14 @@ export async function evaluateJob(job, profile) {
   // 2. Deterministic strict Paid-only & Fee exclusion pre-check
   const rawStipend = job.stipendOrSalary || job.stipend || '';
   if (isUnpaidOrFeeListing(job.title, rawStipend, job.description)) {
+    const earlyTier = classifySkillTierHeuristic(job.title, job.description);
     return {
       eligible: false,
       rejectionReason: 'Unpaid, zero-stipend, or training-fee listing (strict paid-only filter).',
       roleCategory: job.roleType === 'Semi-Tech' ? 'Semi-Tech' : 'Tech',
+      skillTier: earlyTier,
       fitScore: 0,
+      priorityScore: 0,
       stipendOrSalary: 'Unpaid / Fee',
       hasPPO: false,
       ppoDetails: '',
@@ -159,6 +213,14 @@ ELIGIBILITY RULES:
 4. CGPA cutoff: Reject (eligible=false) ONLY if the job explicitly states a minimum CGPA cutoff strictly above ${cgpaLimit} (e.g., 7.0+, 7.5+, 8.0+, or >67% equivalent cutoff).
 5. Graduation batch: Reject (eligible=false) ONLY if the job explicitly bans 2027 graduates or requires already-graduated status (e.g., "2024/2025 graduates only").
 6. Full-time experience: Reject (eligible=false) ONLY if the job strictly requires 2+ years of full-time experience.
+
+SKILL-TIER HIERARCHY & PRIORITY SCORE RULES:
+- Classify every job into skillTier:
+  - TIER_1_JAVA_WEB: Roles centered on Core Java, JavaScript, HTML5/CSS3, Node.js, Express.js, MySQL, Full-Stack Web, Backend Java/Node, or Android Java. (Base fitScore + 25 bonus)
+  - TIER_2_TESTING_QA: Roles centered on Manual Testing, Automation Testing (including Java/Selenium), QA Analyst, QA Engineer, or SDET. (Base fitScore + 10 bonus)
+  - TIER_3_PYTHON_LOW: Roles primarily requiring Python, Django, Flask, or Python ML/Data Science. Keep eligible=true if paid and criteria pass, but penalize priorityScore so they rank below Tier 1 and Tier 2. (Base fitScore - 15 penalty)
+- Additional Delhi NCR boost: +15 points when located in Noida, Greater Noida, Gurugram, Delhi, Ghaziabad, or Faridabad.
+- Clamp priorityScore between 0 and 100 (0 if eligible=false).
 
 COMPENSATION, PPO & NCR PRIORITY:
 - Extract stipendOrSalary (e.g. '₹15,000/month', '4.5 - 6 LPA', or 'Paid - Not Disclosed').
@@ -208,17 +270,24 @@ ${(job.description || '').slice(0, 12000)}`;
     parsed.isDelhiNCR || job.isDelhiNCR || isDelhiNcrLocation(loc, `${job.title}\n${job.description || ''}`)
   );
 
-  let fitScore = Math.max(0, Math.min(100, Math.round(Number(parsed.fitScore) || 0)));
-  // Give a slight priority boost in fitScore ordering for Delhi NCR roles without exceeding 100
-  if (parsed.eligible && isDelhiNCR && fitScore < 97) {
-    fitScore = Math.min(100, fitScore + 3);
-  }
+  const eligible = Boolean(parsed.eligible);
+  const fitScore = Math.max(0, Math.min(100, Math.round(Number(parsed.fitScore) || 0)));
+  const { skillTier, priorityScore } = computeSkillTierAndPriorityScore({
+    baseFitScore: fitScore,
+    requestedTier: parsed.skillTier,
+    title: job.title,
+    description: job.description,
+    isDelhiNCR,
+    eligible,
+  });
 
   return {
-    eligible: Boolean(parsed.eligible),
-    rejectionReason: parsed.eligible ? '' : String(parsed.rejectionReason || 'Does not meet eligibility rules.'),
+    eligible,
+    rejectionReason: eligible ? '' : String(parsed.rejectionReason || 'Does not meet eligibility rules.'),
     roleCategory: parsed.roleCategory === 'Semi-Tech' ? 'Semi-Tech' : 'Tech',
+    skillTier,
     fitScore,
+    priorityScore,
     stipendOrSalary:
       parsed.stipendOrSalary && parsed.stipendOrSalary !== 'Paid - Not Disclosed'
         ? String(parsed.stipendOrSalary).trim()

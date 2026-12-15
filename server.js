@@ -13,6 +13,8 @@ import {
   searchWalkInDrives,
   scrapeJobUrl,
   classifyRoleTypeHeuristic,
+  classifySkillTierHeuristic,
+  compareJobsByPriority,
   makeJobId,
   normalizeJobUrl,
   normalizeTitleCompanyKey,
@@ -209,10 +211,24 @@ async function loadJobs() {
   try {
     const raw = await fs.readFile(JOBS_STORE_PATH, 'utf-8');
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? [...parsed].sort(compareJobsByPriority) : [];
   } catch {
     return [];
   }
+}
+
+function attachEvaluationToJob(job, evaluation) {
+  return {
+    ...job,
+    isDelhiNCR: Boolean(job.isDelhiNCR || evaluation.isDelhiNCR),
+    skillTier: evaluation.skillTier || job.skillTier || classifySkillTierHeuristic(job.title, job.description),
+    priorityScore: evaluation.priorityScore ?? job.priorityScore ?? evaluation.fitScore ?? 0,
+    stipendOrSalary: evaluation.stipendOrSalary || job.stipendOrSalary || job.stipend,
+    hasPPO: Boolean(job.hasPPO || evaluation.hasPPO),
+    ppoDetails: evaluation.ppoDetails || job.ppoDetails || '',
+    emailedAt: job.emailedAt ?? null,
+    evaluation,
+  };
 }
 
 async function saveJobs(jobs) {
@@ -233,14 +249,7 @@ async function upsertJobs(newRecords) {
       emailedAt: record.emailedAt ?? prev.emailedAt ?? null,
     });
   }
-  const merged = Array.from(byId.values()).sort((a, b) => {
-    const aNcr = Boolean(a.isDelhiNCR || a.evaluation?.isDelhiNCR);
-    const bNcr = Boolean(b.isDelhiNCR || b.evaluation?.isDelhiNCR);
-    if (aNcr !== bNcr) return aNcr ? -1 : 1;
-    const scoreDiff = (b.evaluation?.fitScore || 0) - (a.evaluation?.fitScore || 0);
-    if (scoreDiff !== 0) return scoreDiff;
-    return String(b.scrapedAt || '').localeCompare(String(a.scrapedAt || ''));
-  });
+  const merged = Array.from(byId.values()).sort(compareJobsByPriority);
   await saveJobs(merged);
   return merged;
 }
@@ -304,15 +313,7 @@ async function runJobScanPipeline({
   for (const job of scrapedJobs) {
     try {
       const evaluation = await evaluateJob(job, profile);
-      evaluated.push({
-        ...job,
-        isDelhiNCR: Boolean(job.isDelhiNCR || evaluation.isDelhiNCR),
-        stipendOrSalary: evaluation.stipendOrSalary || job.stipendOrSalary || job.stipend,
-        hasPPO: Boolean(job.hasPPO || evaluation.hasPPO),
-        ppoDetails: evaluation.ppoDetails || job.ppoDetails || '',
-        emailedAt: null,
-        evaluation,
-      });
+      evaluated.push(attachEvaluationToJob(job, evaluation));
     } catch (err) {
       evalWarnings.push(`Evaluation failed for "${job.title}": ${err.message}`);
     }
@@ -320,10 +321,7 @@ async function runJobScanPipeline({
 
   const newEligible = evaluated
     .filter((j) => j.evaluation?.eligible)
-    .sort((a, b) => {
-      if (Boolean(a.isDelhiNCR) !== Boolean(b.isDelhiNCR)) return a.isDelhiNCR ? -1 : 1;
-      return (b.evaluation?.fitScore || 0) - (a.evaluation?.fitScore || 0);
-    });
+    .sort(compareJobsByPriority);
   const rejectedCount = evaluated.length - newEligible.length;
   if (sourceCounts.indeedIndia) {
     console.log(
@@ -737,15 +735,7 @@ app.post('/api/walkins', async (req, res) => {
     const evaluated = [];
     for (const job of walkIns) {
       const evaluation = await evaluateJob(job, profile);
-      evaluated.push({
-        ...job,
-        isDelhiNCR: Boolean(job.isDelhiNCR || evaluation.isDelhiNCR),
-        stipendOrSalary: evaluation.stipendOrSalary || job.stipendOrSalary,
-        hasPPO: Boolean(job.hasPPO || evaluation.hasPPO),
-        ppoDetails: evaluation.ppoDetails || job.ppoDetails || '',
-        emailedAt: null,
-        evaluation,
-      });
+      evaluated.push(attachEvaluationToJob(job, evaluation));
     }
 
     const allJobs = await upsertJobs(evaluated);
@@ -802,7 +792,7 @@ app.post('/api/evaluate-url', async (req, res) => {
     }
 
     const evaluation = await evaluateJob(job, profile);
-    const evaluatedJob = { ...job, evaluation };
+    const evaluatedJob = attachEvaluationToJob(job, evaluation);
     const allJobs = await upsertJobs([evaluatedJob]);
 
     res.json({
@@ -929,7 +919,9 @@ app.post('/api/email/test', async (_req, res) => {
             stipend: '₹15,000 /month',
             source: 'Test Preview',
             evaluation: {
+              skillTier: 'TIER_1_JAVA_WEB',
               fitScore: 86,
+              priorityScore: 100,
               matchedSkills: ['Java', 'Node.js', 'Express.js', 'MySQL'],
               missingSkillsToLearn: ['Docker'],
               revisionChecklist: ['Review Node.js event loop & Express middleware', 'Revise SQL joins & indexing'],

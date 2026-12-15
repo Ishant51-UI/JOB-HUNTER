@@ -1,6 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
+import {
+  SKILL_TIER_LABELS,
+  classifySkillTierHeuristic,
+  compareJobsByPriority,
+} from './scraper.js';
 
 const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
 
@@ -211,12 +216,7 @@ export async function sendNewJobsAlertEmail({
 
   const cleanBase = getAppBaseUrl(baseUrl);
 
-  const sortedJobs = [...jobs].sort((a, b) => {
-    const aNcr = Boolean(a.isDelhiNCR || a.evaluation?.isDelhiNCR);
-    const bNcr = Boolean(b.isDelhiNCR || b.evaluation?.isDelhiNCR);
-    if (aNcr !== bNcr) return aNcr ? -1 : 1;
-    return (b.evaluation?.fitScore || 0) - (a.evaluation?.fitScore || 0);
-  });
+  const sortedJobs = [...jobs].sort(compareJobsByPriority);
 
   const jobCardsHtml = sortedJobs
     .map((job) => {
@@ -237,8 +237,19 @@ export async function sendNewJobsAlertEmail({
       const stipend = ev.stipendOrSalary || job.stipendOrSalary || job.stipend || 'Paid - Not Disclosed';
       const hasPPO = Boolean(ev.hasPPO || job.hasPPO);
       const ppoDetails = ev.ppoDetails || job.ppoDetails || '';
+      const skillTier = ev.skillTier || job.skillTier || classifySkillTierHeuristic(job.title, job.description);
+      const tierLabel = SKILL_TIER_LABELS[skillTier] || SKILL_TIER_LABELS.TIER_1_JAVA_WEB;
+      const priorityScore = ev.priorityScore ?? job.priorityScore ?? ev.fitScore ?? 0;
+
+      const tierStyle =
+        skillTier === 'TIER_1_JAVA_WEB'
+          ? 'background:#2ec4b626;color:#2ec4b6;border:1px solid #2ec4b680;'
+          : skillTier === 'TIER_2_TESTING_QA'
+            ? 'background:#f4a26126;color:#f4a261;border:1px solid #f4a26180;'
+            : 'background:#3f3f4640;color:#a1a1aa;border:1px solid #52525b;';
 
       const badgesHtml = [
+        `<span style="${tierStyle}padding:3px 9px;border-radius:999px;font-weight:700;font-size:11px;margin-right:6px;">${escapeHtml(tierLabel)}</span>`,
         isNcr
           ? `<span style="background:#e6394626;color:#ff858f;border:1px solid #e6394680;padding:3px 9px;border-radius:999px;font-weight:700;font-size:11px;margin-right:6px;">NCR Priority</span>`
           : '',
@@ -257,11 +268,16 @@ export async function sendNewJobsAlertEmail({
 
       return `
         <div style="background:#1a1a1a;border:1px solid #2e2e2e;border-radius:10px;padding:18px;margin-bottom:16px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
             <h2 style="margin:0;color:#ffffff;font-size:18px;">${escapeHtml(job.title)}</h2>
-            <span style="background:#2ec4b622;color:#2ec4b6;border:1px solid #2ec4b666;padding:4px 10px;border-radius:999px;font-weight:bold;font-size:13px;">
-              Fit Score: ${ev.fitScore ?? 0}/100
-            </span>
+            <div style="white-space:nowrap;">
+              <span style="background:#e6394626;color:#ff99a1;border:1px solid #e6394666;padding:4px 10px;border-radius:999px;font-weight:bold;font-size:12px;margin-right:6px;">
+                Priority: ${priorityScore}/100
+              </span>
+              <span style="background:#2ec4b622;color:#2ec4b6;border:1px solid #2ec4b666;padding:4px 10px;border-radius:999px;font-weight:bold;font-size:12px;">
+                Fit: ${ev.fitScore ?? 0}/100
+              </span>
+            </div>
           </div>
           <div style="margin:0 0 8px 0;">${badgesHtml}</div>
           <p style="margin:0 0 8px 0;color:#a1a1aa;font-size:14px;">

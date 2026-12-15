@@ -33,30 +33,60 @@
     "Bengaluru, Hyderabad, Pune, Mumbai, Chennai"
   ],
   "targetQueries": [
-    "Software Engineer Intern 2027",
-    "SDE Intern",
-    "Junior Java Developer",
-    "Node.js Backend Intern",
-    "Full Stack Developer Fresher",
-    "Android Developer Intern",
-    "Graduate Engineer Trainee",
-    "Forward Deployed Engineer Intern",
-    "QA Engineer Intern",
-    "Software Testing / SDET Fresher"
+    "java developer",
+    "full stack developer",
+    "javascript developer",
+    "node js developer",
+    "web developer html css",
+    "software engineer fresher",
+    "android java developer",
+    "software testing intern",
+    "qa engineer fresher",
+    "automation testing java",
+    "sdet fresher",
+    "python developer fresher"
+  ],
+  "target_roles": [
+    "Java Developer",
+    "Full-Stack Web Developer (JavaScript, Node.js, Express, HTML5, CSS3, MySQL)",
+    "JavaScript / Node.js Backend Developer",
+    "Software Engineer / SDE Intern & Fresher",
+    "Android Java Developer",
+    "QA Engineer / Software Testing Intern (Manual & Java Automation)",
+    "SDET Fresher",
+    "Python Developer (Low Priority)"
+  ],
+  "primary_skills": [
+    "Core Java (OOP, Multithreading, Concurrency, Collections)",
+    "JavaScript (ES6+)",
+    "Node.js",
+    "Express.js",
+    "HTML5",
+    "CSS3",
+    "MySQL",
+    "RESTful APIs",
+    "Android Studio (Java)",
+    "Software Testing / QA & API Testing",
+    "Git & GitHub",
+    "Python"
   ],
   "targetRoles": {
     "techRatioPercent": 85,
     "semiTechRatioPercent": 15,
     "techRoles": [
+      "Java Backend Developer",
+      "Full-Stack Developer",
+      "JavaScript Developer",
+      "Node.js Backend Developer",
+      "Web Developer (HTML5 / CSS3)",
       "SDE Intern",
       "SDE New Grad",
-      "Java Backend Developer",
-      "Node.js Backend Developer",
-      "Full-Stack Developer",
-      "Android Developer",
-      "Applied ML Engineer",
+      "Android Developer (Java)",
       "QA Engineer / SDET Intern",
-      "Software Test Engineer (Manual & Automation)"
+      "Software Test Engineer (Manual & Automation)",
+      "Automation Testing (Java)",
+      "Python Developer (Low Priority)",
+      "Applied ML Engineer (Low Priority)"
     ],
     "semiTechRoles": [
       "Forward Deployed Engineer",
@@ -68,26 +98,27 @@
   "coreStack": [
     "Java (OOP, Multithreading, Concurrency, Collections)",
     "JavaScript (ES6+)",
-    "Python",
-    "C",
-    "Data Structures & Algorithms",
     "Node.js",
     "Express.js",
-    "RESTful APIs",
     "HTML5",
     "CSS3",
     "MySQL",
+    "RESTful APIs",
+    "Data Structures & Algorithms",
     "Android Studio",
     "Android SDK",
+    "Software Testing & QA Basics",
+    "Git",
+    "GitHub",
+    "IBM Cloud (App ID)",
     "ZXing Engine",
+    "C",
+    "Python",
     "TensorFlow",
     "LiteRT (TFLite)",
     "scikit-learn",
     "NumPy",
-    "Pandas",
-    "Git",
-    "GitHub",
-    "IBM Cloud (App ID)"
+    "Pandas"
   ],
   "skillGroups": [
     {
@@ -95,9 +126,9 @@
       "items": [
         "Java (OOP, Multithreading, Concurrency, Collections)",
         "JavaScript (ES6+)",
-        "Python",
+        "Data Structures & Algorithms",
         "C",
-        "Data Structures & Algorithms"
+        "Python"
       ]
     },
     {

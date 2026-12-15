@@ -1,3 +1,33 @@
+const SKILL_TIER_BADGE_MAP = {
+  TIER_1_JAVA_WEB: { label: 'Tier 1: Java / Web', cls: 'badge-tier-1', rank: 3 },
+  TIER_2_TESTING_QA: { label: 'Tier 2: Testing / QA', cls: 'badge-tier-2', rank: 2 },
+  TIER_3_PYTHON_LOW: { label: 'Tier 3: Python (Low Priority)', cls: 'badge-tier-3', rank: 1 },
+};
+
+function inferSkillTierUi(job) {
+  const explicit = job?.evaluation?.skillTier || job?.skillTier;
+  if (explicit && SKILL_TIER_BADGE_MAP[explicit]) return explicit;
+  const title = String(job?.title || '');
+  const desc = String(job?.description || '').slice(0, 1200);
+  if (/\b(qa|sdet|quality\s+assurance|software\s+test(?:er|ing)?|test\s+engineer|automation\s+test|manual\s+test)\b/i.test(title)) {
+    return 'TIER_2_TESTING_QA';
+  }
+  if (
+    /\b(python|django|flask|ml\s+engineer|machine\s+learning|data\s+scientist)\b/i.test(title) &&
+    !/\b(java|javascript|node\.?js|html|css|full[-\s]?stack|android)\b/i.test(title)
+  ) {
+    return 'TIER_3_PYTHON_LOW';
+  }
+  if (/\b(qa|sdet|quality\s+assurance|software\s+test)\b/i.test(desc) && !/\b(java\s+developer|full[-\s]?stack|node\.?js)\b/i.test(title)) {
+    return 'TIER_2_TESTING_QA';
+  }
+  return 'TIER_1_JAVA_WEB';
+}
+
+function getJobPriorityScore(job) {
+  return Number(job?.evaluation?.priorityScore ?? job?.priorityScore ?? job?.evaluation?.fitScore ?? 0);
+}
+
 const state = {
   jobs: [],
   stats: null,
@@ -137,20 +167,33 @@ function getFitClass(score) {
 }
 
 function renderJobs() {
-  const filtered = state.jobs.filter((job) => {
-    const isEligible = Boolean(job.evaluation?.eligible);
-    if (state.eligibilityFilter === 'eligible' && !isEligible) return false;
-    if (state.eligibilityFilter === 'rejected' && isEligible) return false;
+  const filtered = state.jobs
+    .filter((job) => {
+      const isEligible = Boolean(job.evaluation?.eligible);
+      if (state.eligibilityFilter === 'eligible' && !isEligible) return false;
+      if (state.eligibilityFilter === 'rejected' && isEligible) return false;
 
-    const category = job.evaluation?.roleCategory || job.roleType || 'Tech';
-    if (state.roleFilter !== 'all' && category !== state.roleFilter) return false;
+      const category = job.evaluation?.roleCategory || job.roleType || 'Tech';
+      if (state.roleFilter !== 'all' && category !== state.roleFilter) return false;
 
-    const isNcr = Boolean(job.isDelhiNCR || job.evaluation?.isDelhiNCR);
-    if (state.viewFilter === 'ncr' && !isNcr) return false;
-    if (state.viewFilter === 'walkins' && !job.isWalkIn) return false;
+      const isNcr = Boolean(job.isDelhiNCR || job.evaluation?.isDelhiNCR);
+      if (state.viewFilter === 'ncr' && !isNcr) return false;
+      if (state.viewFilter === 'walkins' && !job.isWalkIn) return false;
 
-    return true;
-  });
+      return true;
+    })
+    .sort((a, b) => {
+      const pDiff = getJobPriorityScore(b) - getJobPriorityScore(a);
+      if (pDiff !== 0) return pDiff;
+      const tierDiff =
+        (SKILL_TIER_BADGE_MAP[inferSkillTierUi(b)]?.rank || 0) -
+        (SKILL_TIER_BADGE_MAP[inferSkillTierUi(a)]?.rank || 0);
+      if (tierDiff !== 0) return tierDiff;
+      const aNcr = Boolean(a.isDelhiNCR || a.evaluation?.isDelhiNCR);
+      const bNcr = Boolean(b.isDelhiNCR || b.evaluation?.isDelhiNCR);
+      if (aNcr !== bNcr) return aNcr ? -1 : 1;
+      return (b.evaluation?.fitScore || 0) - (a.evaluation?.fitScore || 0);
+    });
 
   if (!filtered.length) {
     els.jobsContainer.innerHTML = `
@@ -166,6 +209,9 @@ function renderJobs() {
       const eligible = Boolean(ev.eligible);
       const roleCat = ev.roleCategory || job.roleType || 'Tech';
       const score = ev.fitScore ?? 0;
+      const priorityScore = getJobPriorityScore(job);
+      const skillTierKey = inferSkillTierUi(job);
+      const tierMeta = SKILL_TIER_BADGE_MAP[skillTierKey] || SKILL_TIER_BADGE_MAP.TIER_1_JAVA_WEB;
       const matched = ev.matchedSkills || [];
       const missing = ev.missingSkillsToLearn || [];
       const checklist = ev.revisionChecklist || [];
@@ -196,11 +242,13 @@ function renderJobs() {
             </div>
             <div class="badge-cluster">
               <span class="role-pill ${roleCat === 'Semi-Tech' ? 'semi' : 'tech'}">${escapeHtml(roleCat)}</span>
-              <span class="fit-badge ${getFitClass(score)}">${score}/100</span>
+              <span class="fit-badge ${getFitClass(priorityScore)}" title="Weighted Skill-Tier + NCR Priority Score">Priority ${priorityScore}/100</span>
+              <span class="fit-badge ${getFitClass(score)}" title="Base Skill Match Score">Fit ${score}/100</span>
             </div>
           </div>
 
           <div class="card-badges-row">
+            <span class="${tierMeta.cls}">${escapeHtml(tierMeta.label)}</span>
             ${isNcr ? '<span class="badge-ncr">NCR Priority</span>' : ''}
             ${job.isWalkIn ? '<span class="badge-walkin">Walk-In Drive</span>' : ''}
             <span class="badge-stipend">${escapeHtml(stipend)}</span>
