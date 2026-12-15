@@ -155,7 +155,7 @@ Evaluate the job posting strictly against Ishant's master profile and eligibilit
 ELIGIBILITY RULES:
 1. STRICT INDIA-ONLY LOCATION: Reject (eligible=false) ANY job outside India. Accept ONLY India jobs, with highest priority for Delhi NCR (Noida, Greater Noida, Gurugram, Delhi, Ghaziabad, Faridabad) and Remote India.
 2. STRICT PAID-ONLY COMPENSATION: Reject (eligible=false) ALL unpaid internships, zero-stipend roles, or training-fee / registration-fee / pay-to-work listings.
-3. DEFAULT TO eligible=true FOR PAID INDIA INTERNSHIPS & 0-1 YR ROLES: Mark eligible=true by default for paid India internships, Superset off-campus drives, Walk-In drives, Graduate Engineer Trainee (GET), junior/fresher, and 0-1 year roles. Do NOT require the literal string "2027" in the JD.
+3. DEFAULT TO eligible=true FOR PAID INDIA INTERNSHIPS & 0-1 YR ROLES: Mark eligible=true by default for paid India internships, Superset off-campus drives, Walk-In drives, Graduate Engineer Trainee (GET), Software Testing / QA / SDET roles (at both product firms and dedicated testing companies like BrowserStack, LambdaTest, Cigniti, TestingXperts, QASource, Qualitest), junior/fresher, and 0-1 year roles. Classify QA/SDET/Software Testing roles as roleCategory='Tech'. Do NOT require the literal string "2027" in the JD.
 4. CGPA cutoff: Reject (eligible=false) ONLY if the job explicitly states a minimum CGPA cutoff strictly above ${cgpaLimit} (e.g., 7.0+, 7.5+, 8.0+, or >67% equivalent cutoff).
 5. Graduation batch: Reject (eligible=false) ONLY if the job explicitly bans 2027 graduates or requires already-graduated status (e.g., "2024/2025 graduates only").
 6. Full-time experience: Reject (eligible=false) ONLY if the job strictly requires 2+ years of full-time experience.

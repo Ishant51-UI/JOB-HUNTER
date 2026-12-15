@@ -92,9 +92,17 @@ const TECH_TITLE_WEIGHTS = [
   { pattern: /\b(software|sde|backend|full[-\s]?stack|frontend|web)\b/i, weight: 5 },
   { pattern: /\b(android|mobile|kotlin|java|javascript|node\.?js|express|python)\b/i, weight: 5 },
   { pattern: /\b(cloud|aws|ai|ml|machine\s+learning|applied\s+ml|tensorflow|data\s+engineer)\b/i, weight: 5 },
+  {
+    pattern:
+      /\b(qa|sdet|quality\s+assurance|software\s+test(?:er|ing)?|test\s+engineer|automation\s+test(?:er|ing)?|manual\s+test(?:er|ing)?|api\s+test(?:er|ing)?|qa\s+analyst)\b/i,
+    weight: 5,
+  },
   { pattern: /\b(developer|engineer|programmer|devops|sre|graduate\s+engineer\s+trainee|get|off[-\s]?campus|superset)\b/i, weight: 4 },
   { pattern: /\b(forward\s+deployed|solutions?\s+engineer|technical\s+analyst)\b/i, weight: 3 },
 ];
+
+const TESTING_ROLE_OR_COMPANY_PATTERN =
+  /\b(qa|sdet|quality\s+assurance|software\s+test(?:er|ing)?|test\s+engineer|automation\s+test(?:er|ing)?|manual\s+test(?:er|ing)?|browserstack|lambdatest|testmu|testsigma|testingxperts|cigniti|qasource|qualitest|frugal\s+testing|globalstep|thinksys)\b/i;
 
 const FRESHER_TITLE_PATTERN =
   /\b(intern|internship|fresher|graduate|junior|jr\.?|entry[-\s]?level|trainee|get|0\s*[-–]\s*1\s*yrs?|2027|off[-\s]?campus|superset)\b/i;
@@ -167,6 +175,24 @@ const TECH_BODY_KEYWORDS = [
   'trainee',
   'superset',
   'off campus',
+  'qa',
+  'sdet',
+  'testing',
+  'software testing',
+  'manual testing',
+  'automation testing',
+  'quality assurance',
+  'selenium',
+  'cypress',
+  'junit',
+  'testng',
+  'appium',
+  'postman',
+  'playwright',
+  'jira',
+  'test cases',
+  'regression testing',
+  'bug tracking',
 ];
 
 const LITERAL_API_STRIP_WORDS = new Set([
@@ -207,12 +233,15 @@ const GENERIC_QUERY_STOPWORDS = new Set([
 
 const INTERNSHALA_URLS = [
   'https://internshala.com/internships/web-development,java,javascript,node-js,python,android-app-development,software-development-internship/',
+  'https://internshala.com/internships/software-testing-internship/',
   'https://internshala.com/jobs/software-development-jobs-for-freshers/',
+  'https://internshala.com/jobs/software-testing-jobs-for-freshers/',
 ];
 
 const CUTSHORT_INDIA_URLS = [
   'https://cutshort.io/jobs/software-development-jobs-in-delhi-ncr',
   'https://cutshort.io/jobs/intern-jobs',
+  'https://cutshort.io/jobs/qa-testing-jobs-in-delhi-ncr',
 ];
 
 const OFF_CAMPUS_AGGREGATOR_URLS = [
@@ -226,7 +255,9 @@ const OFF_CAMPUS_AGGREGATOR_URLS = [
 ];
 
 const CLOUD_SUPERSET_RSS_QUERY = 'Superset off campus hiring 2027 India';
-const CLOUD_WALKIN_RSS_QUERY = 'walk-in drive software developer Noida OR Gurugram OR Delhi NCR';
+const CLOUD_TESTING_RSS_QUERY =
+  '("QA" OR "SDET" OR "software testing" OR "automation tester" OR "BrowserStack" OR "LambdaTest" OR "TestingXperts" OR "Cigniti" OR "QASource" OR "Qualitest") (intern OR fresher OR hiring OR 2027) India';
+const CLOUD_WALKIN_RSS_QUERY = 'walk-in drive (software developer OR QA OR testing) Noida OR Gurugram OR Delhi NCR';
 
 function buildGoogleNewsRssUrl(searchQuery) {
   return `https://news.google.com/rss/search?q=${encodeURIComponent(searchQuery)}&hl=en-IN&gl=IN&ceid=IN:en`;
@@ -288,15 +319,19 @@ const NAUKRI_URLS = [
   'https://www.naukri.com/software-developer-fresher-jobs-in-delhi-ncr',
   'https://www.naukri.com/software-developer-intern-jobs',
   'https://www.naukri.com/java-developer-fresher-jobs',
+  'https://www.naukri.com/software-testing-fresher-jobs-in-delhi-ncr',
+  'https://www.naukri.com/qa-engineer-intern-jobs',
 ];
 
 const INDEED_INDIA_URLS = [
   'https://in.indeed.com/jobs?q=software+developer+intern+OR+java+developer+fresher&l=Noida%2C+Uttar+Pradesh',
   'https://in.indeed.com/jobs?q=full+stack+developer+fresher+2027&l=India&fromage=1',
+  'https://in.indeed.com/jobs?q=qa+engineer+OR+software+tester+intern+fresher&l=Delhi+NCR',
 ];
 
-const INDIA_GREENHOUSE_BOARDS = ['postman', 'groww'];
-const INDIA_LEVER_BOARDS = ['razorpay', 'meesho'];
+const INDIA_GREENHOUSE_BOARDS = ['postman', 'groww', 'browserstack', 'lambdatest', 'testsigma', 'qualitest'];
+const INDIA_LEVER_BOARDS = ['razorpay', 'meesho', 'browserstack', 'lambdatest', 'qasource', 'cigniti', 'testingxperts'];
+const INDIA_ASHBY_BOARDS = ['lambdatest', 'browserstack', 'testsigma', 'frugaltesting', 'thinksys'];
 
 /**
  * Returns true if the job is located in Delhi NCR (Noida, Greater Noida, Gurugram, Delhi, Ghaziabad, Faridabad).
@@ -358,6 +393,9 @@ function enrichJobMetadata(job) {
     hasPPO: Boolean(job.hasPPO || comp.hasPPO),
     ppoDetails: job.ppoDetails || comp.ppoDetails,
     isDelhiNCR,
+    isTestingRole: TESTING_ROLE_OR_COMPANY_PATTERN.test(
+      `${job.title || ''}\n${job.company || ''}\n${String(job.description || '').slice(0, 1200)}`
+    ),
     normalizedUrl: normalizeJobUrl(job.applyUrl || job.sourceUrl),
     dedupeKey: normalizeTitleCompanyKey(job.title, job.company),
   };
@@ -1060,7 +1098,7 @@ async function fetchOffCampusAndSupersetJobs(browser, context, page, query, limi
   const candidateLinks = [];
   let rawCount = 0;
   const offCampusTitleFilter =
-    /off\s*-?\s*campus|hiring|recruitment|intern|superset|software|developer|engineer|java|node|python|android|trainee|get|fresher|202[5-8]/i;
+    /off\s*-?\s*campus|hiring|recruitment|intern|superset|software|developer|engineer|java|node|python|android|qa|sdet|quality\s+assurance|software\s+test(?:er|ing)|testingxperts|cigniti|qasource|browserstack|lambdatest|testsigma|trainee|get|fresher|202[5-8]/i;
 
   // 1. Fetch Indian off-campus aggregator boards (RSS XML in cloud mode, Playwright locally)
   for (const board of OFF_CAMPUS_AGGREGATOR_URLS) {
@@ -1507,88 +1545,131 @@ async function fetchIndiaTechBoards(browser, context, page, query, limit, locati
     }
   }
 
-  // 2. India-only ATS boards (Greenhouse & Lever JSON APIs — lightweight HTTP everywhere)
-  for (const board of INDIA_GREENHOUSE_BOARDS) {
-    if (results.length >= limit) break;
-    try {
-      const data = await fetchJsonSafe(
-        `https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`,
-        8000
-      );
-      const jobs = Array.isArray(data.jobs) ? data.jobs : [];
-      rawCount += jobs.length;
-
-      for (const item of jobs) {
-        const title = (item.title || 'Untitled Role').trim();
-        const desc = htmlToPlainText(item.content || '');
-        const loc = item.location?.name || '';
-        const applyUrl = item.absolute_url || '';
-        if (!isIndiaLocation(loc, 'Greenhouse', desc)) continue;
-        const job = {
-          id: makeJobId(applyUrl || `${board}-${title}`),
-          title,
-          company: board.charAt(0).toUpperCase() + board.slice(1),
-          location: loc,
-          batchEligibility: extractBatchEligibility(desc),
-          deadline: extractDeadline(desc),
-          stipend: '',
-          source: 'Greenhouse (India)',
-          roleType: classifyRoleTypeHeuristic(title, desc),
-          applyUrl,
-          sourceUrl: applyUrl,
-          description: desc.slice(0, 14000),
-          scrapedAt: new Date().toISOString(),
-        };
-        if (scoreTechJob(job, query) > 0) {
-          results.push(job);
-        }
-      }
-    } catch {
-      // Skip unavailable Greenhouse board
-    }
-  }
-
-  for (const companySlug of INDIA_LEVER_BOARDS) {
-    if (results.length >= limit) break;
-    try {
-      const jobs = await fetchJsonSafe(
-        `https://api.lever.co/v0/postings/${companySlug}?mode=json`,
-        8000
-      );
-      if (!Array.isArray(jobs)) continue;
-      rawCount += jobs.length;
-
-      for (const item of jobs) {
-        const title = (item.text || 'Untitled Role').trim();
-        const desc = htmlToPlainText(
-          `${item.description || ''}\n${(item.lists || []).map((l) => `${l.text}: ${l.content}`).join('\n')}`
+  // 2. India-only ATS boards (Greenhouse, Lever & Ashby JSON APIs — lightweight parallel HTTP everywhere)
+  await Promise.allSettled(
+    INDIA_GREENHOUSE_BOARDS.map(async (board) => {
+      try {
+        const data = await fetchJsonSafe(
+          `https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`,
+          6000
         );
-        const loc = item.categories?.location || '';
-        const applyUrl = item.applyUrl || item.hostedUrl || '';
-        if (!isIndiaLocation(loc, 'Lever', desc)) continue;
-        const job = {
-          id: makeJobId(applyUrl || `${companySlug}-${title}`),
-          title,
-          company: companySlug.charAt(0).toUpperCase() + companySlug.slice(1),
-          location: loc,
-          batchEligibility: extractBatchEligibility(desc),
-          deadline: extractDeadline(desc),
-          stipend: '',
-          source: 'Lever (India)',
-          roleType: classifyRoleTypeHeuristic(title, desc),
-          applyUrl,
-          sourceUrl: item.hostedUrl || applyUrl,
-          description: desc.slice(0, 14000),
-          scrapedAt: new Date().toISOString(),
-        };
-        if (scoreTechJob(job, query) > 0) {
-          results.push(job);
+        const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+        rawCount += jobs.length;
+
+        for (const item of jobs) {
+          const title = (item.title || 'Untitled Role').trim();
+          const desc = htmlToPlainText(item.content || '');
+          const loc = item.location?.name || '';
+          const applyUrl = item.absolute_url || '';
+          if (!isIndiaLocation(loc, 'Greenhouse', desc)) continue;
+          const job = {
+            id: makeJobId(applyUrl || `${board}-${title}`),
+            title,
+            company: board.charAt(0).toUpperCase() + board.slice(1),
+            location: loc,
+            batchEligibility: extractBatchEligibility(desc),
+            deadline: extractDeadline(desc),
+            stipend: '',
+            source: 'Greenhouse (India)',
+            roleType: classifyRoleTypeHeuristic(title, desc),
+            applyUrl,
+            sourceUrl: applyUrl,
+            description: desc.slice(0, 14000),
+            scrapedAt: new Date().toISOString(),
+          };
+          if (scoreTechJob(job, query) > 0) {
+            results.push(job);
+          }
         }
+      } catch {
+        // Skip unavailable Greenhouse board
       }
-    } catch {
-      // Skip unavailable Lever board
-    }
-  }
+    })
+  );
+
+  await Promise.allSettled(
+    INDIA_LEVER_BOARDS.map(async (companySlug) => {
+      try {
+        const jobs = await fetchJsonSafe(
+          `https://api.lever.co/v0/postings/${companySlug}?mode=json`,
+          6000
+        );
+        if (!Array.isArray(jobs)) return;
+        rawCount += jobs.length;
+
+        for (const item of jobs) {
+          const title = (item.text || 'Untitled Role').trim();
+          const desc = htmlToPlainText(
+            `${item.description || ''}\n${(item.lists || []).map((l) => `${l.text}: ${l.content}`).join('\n')}`
+          );
+          const loc = item.categories?.location || '';
+          const applyUrl = item.applyUrl || item.hostedUrl || '';
+          if (!isIndiaLocation(loc, 'Lever', desc)) continue;
+          const job = {
+            id: makeJobId(applyUrl || `${companySlug}-${title}`),
+            title,
+            company: companySlug.charAt(0).toUpperCase() + companySlug.slice(1),
+            location: loc,
+            batchEligibility: extractBatchEligibility(desc),
+            deadline: extractDeadline(desc),
+            stipend: '',
+            source: 'Lever (India)',
+            roleType: classifyRoleTypeHeuristic(title, desc),
+            applyUrl,
+            sourceUrl: item.hostedUrl || applyUrl,
+            description: desc.slice(0, 14000),
+            scrapedAt: new Date().toISOString(),
+          };
+          if (scoreTechJob(job, query) > 0) {
+            results.push(job);
+          }
+        }
+      } catch {
+        // Skip unavailable Lever board
+      }
+    })
+  );
+
+  await Promise.allSettled(
+    INDIA_ASHBY_BOARDS.map(async (companySlug) => {
+      try {
+        const data = await fetchJsonSafe(
+          `https://api.ashbyhq.com/posting-api/job-board/${companySlug}`,
+          6000
+        );
+        const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+        rawCount += jobs.length;
+
+        for (const item of jobs) {
+          const title = (item.title || 'Untitled Role').trim();
+          const desc = htmlToPlainText(item.descriptionHtml || item.descriptionPlain || '');
+          const loc = item.location || '';
+          const applyUrl = item.jobUrl || item.applyUrl || '';
+          if (!isIndiaLocation(loc, 'Ashby', `${title}\n${desc}`)) continue;
+          const job = {
+            id: makeJobId(applyUrl || `${companySlug}-${title}`),
+            title,
+            company: companySlug.charAt(0).toUpperCase() + companySlug.slice(1),
+            location: loc,
+            batchEligibility: extractBatchEligibility(desc),
+            deadline: extractDeadline(desc),
+            stipend: item.compensationTierSummary || '',
+            source: 'Ashby (India)',
+            roleType: classifyRoleTypeHeuristic(title, desc),
+            applyUrl,
+            sourceUrl: applyUrl,
+            description: desc.slice(0, 14000),
+            scrapedAt: new Date().toISOString(),
+          };
+          if (scoreTechJob(job, query) > 0) {
+            results.push(job);
+          }
+        }
+      } catch {
+        // Skip unavailable Ashby board
+      }
+    })
+  );
 
   // 3. LinkedIn Public Guest Search strictly for India / Delhi NCR / Bengaluru
   const liKeyword = buildBoardApiKeywordQuery(query);
@@ -1712,7 +1793,7 @@ export async function searchNaukri({
   const rawCards = [];
 
   try {
-    for (const url of urls.slice(0, 3)) {
+    for (const url of urls.slice(0, 4)) {
       try {
         await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 });
         await page
@@ -1815,19 +1896,19 @@ export async function searchNaukri({
 const WALK_IN_SEARCH_QUERIES = [
   {
     source: 'Reddit Walk-In',
-    q: '(site:reddit.com/r/developersIndia OR site:reddit.com/r/cscareerquestionsIN) ("walk-in" OR "walk in") (Noida OR Gurugram OR Delhi OR NCR OR Bengaluru OR fresher OR 2026 OR 2027)',
+    q: '(site:reddit.com/r/developersIndia OR site:reddit.com/r/cscareerquestionsIN) ("walk-in" OR "walk in") (Noida OR Gurugram OR Delhi OR NCR OR Bengaluru OR fresher OR 2026 OR 2027 OR QA OR testing)',
   },
   {
     source: 'YouTube Walk-In',
-    q: 'site:youtube.com ("walk-in drive" OR "walk in interview") (Noida OR Gurugram OR Delhi OR India) (fresher OR 2026 OR 2027 OR software OR developer)',
+    q: 'site:youtube.com ("walk-in drive" OR "walk in interview") (Noida OR Gurugram OR Delhi OR India) (fresher OR 2026 OR 2027 OR software OR developer OR QA OR testing)',
   },
   {
     source: 'Instagram Walk-In',
-    q: 'site:instagram.com ("walk-in drive" OR "walk in interview") (Noida OR Gurugram OR Delhi OR India) (fresher OR 2026 OR 2027 OR software)',
+    q: 'site:instagram.com ("walk-in drive" OR "walk in interview") (Noida OR Gurugram OR Delhi OR India) (fresher OR 2026 OR 2027 OR software OR QA OR testing)',
   },
   {
     source: 'Walk-In Portal',
-    q: '(site:onlinestudy4u.in OR site:offcampusjobs4u.com OR site:freshersvoice.com OR site:freshersworld.com) ("walk-in" OR "walk in") (Noida OR Gurugram OR Delhi OR India) (2026 OR 2027 OR fresher OR software)',
+    q: '(site:onlinestudy4u.in OR site:offcampusjobs4u.com OR site:freshersvoice.com OR site:freshersworld.com) ("walk-in" OR "walk in") (Noida OR Gurugram OR Delhi OR India) (2026 OR 2027 OR fresher OR software OR QA OR testing)',
   },
 ];
 
@@ -2170,7 +2251,7 @@ export async function searchIndeedIndia({
   try {
     if (!page) {
       // Cloud/Render mode: in.indeed.com blocks raw fetch with 403, so pull Google News RSS via cheerio XML mode
-      const cloudRssQueries = [CLOUD_SUPERSET_RSS_QUERY];
+      const cloudRssQueries = [CLOUD_SUPERSET_RSS_QUERY, CLOUD_TESTING_RSS_QUERY];
       if (kw && kw !== 'software') {
         cloudRssQueries.push(`${kw} intern OR fresher hiring 2027 India`);
       }
@@ -2227,7 +2308,7 @@ export async function searchIndeedIndia({
         }
       }
     } else {
-      for (const searchUrl of targetUrls.slice(0, 2)) {
+      for (const searchUrl of targetUrls.slice(0, 3)) {
         try {
           await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: 25000 });
           await page

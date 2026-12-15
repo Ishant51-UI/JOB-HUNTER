@@ -40,7 +40,9 @@
     "Full Stack Developer Fresher",
     "Android Developer Intern",
     "Graduate Engineer Trainee",
-    "Forward Deployed Engineer Intern"
+    "Forward Deployed Engineer Intern",
+    "QA Engineer Intern",
+    "Software Testing / SDET Fresher"
   ],
   "targetRoles": {
     "techRatioPercent": 85,
@@ -52,7 +54,9 @@
       "Node.js Backend Developer",
       "Full-Stack Developer",
       "Android Developer",
-      "Applied ML Engineer"
+      "Applied ML Engineer",
+      "QA Engineer / SDET Intern",
+      "Software Test Engineer (Manual & Automation)"
     ],
     "semiTechRoles": [
       "Forward Deployed Engineer",
