@@ -1,0 +1,74 @@
+name: Keep Render Alive
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    name: Ping Render Health Endpoint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Playwright Chromium
+        run: |
+          mkdir -p /tmp/pw-keepalive
+          cd /tmp/pw-keepalive
+          npm init -y >/dev/null 2>&1
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Open Render /api/health with Playwright
+        run: |
+          cd /tmp/pw-keepalive
+          node --input-type=module <<'EOF'
+          import { chromium } from 'playwright';
+
+          const targetUrl = 'https://job-hunter-uv8p.onrender.com/api/health';
+          const browser = await chromium.launch({
+            headless: true,
+            args: ['--no-sandbox', '--disable-setuid-sandbox'],
+          });
+
+          try {
+            const context = await browser.newContext({
+              userAgent:
+                'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+              viewport: { width: 1280, height: 720 },
+            });
+            const page = await context.newPage();
+
+            const response = await page.goto(targetUrl, {
+              waitUntil: 'networkidle',
+              timeout: 60000,
+            });
+
+            // Wait briefly in case Cloudflare JS challenge triggers a post-load redirect
+            await page
+              .waitForFunction(
+                () => (document.body?.innerText || '').includes('"ok"'),
+                null,
+                { timeout: 15000 }
+              )
+              .catch(() => {});
+
+            const status = response ? response.status() : 0;
+            const bodyText = await page.evaluate(() => document.body?.innerText || '');
+
+            console.log('HTTP Status:', status);
+            console.log('Response Body:', bodyText);
+
+            if (!bodyText.includes('"ok"') && status >= 400) {
+              throw new Error(`Health check failed with HTTP ${status}: ${bodyText}`);
+            }
+          } finally {
+            await browser.close();
+          }
+          EOF

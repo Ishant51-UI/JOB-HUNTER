@@ -125,6 +125,25 @@ const upload = multer({
 
 app.use(cors());
 app.use(express.json({ limit: '2mb' }));
+
+// Lightweight health check registered before static and catch-all routes
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    uptime: Math.floor(process.uptime()),
+    geminiConfigured: isGeminiConfigured(),
+    geminiModel: getGeminiModel(),
+    mailerConfigured: isMailerConfigured(),
+    mailerTransport: getMailerTransportMode(),
+    appBaseUrl: APP_BASE_URL,
+    cron: {
+      ...cronState,
+      inProgress: isScanLockActive(),
+    },
+    port: PORT,
+  });
+});
+
 app.use(express.static(PUBLIC_DIR));
 app.use('/output', express.static(OUTPUT_DIR));
 
@@ -556,22 +575,6 @@ async function executeApproveAndApply(jobId) {
     stats: computeStats(allJobs),
   };
 }
-
-app.get('/api/health', (_req, res) => {
-  res.json({
-    ok: true,
-    geminiConfigured: isGeminiConfigured(),
-    geminiModel: getGeminiModel(),
-    mailerConfigured: isMailerConfigured(),
-    mailerTransport: getMailerTransportMode(),
-    appBaseUrl: APP_BASE_URL,
-    cron: {
-      ...cronState,
-      inProgress: isScanLockActive(),
-    },
-    port: PORT,
-  });
-});
 
 app.get('/api/profile', async (_req, res) => {
   try {
