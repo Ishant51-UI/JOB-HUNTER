@@ -2,7 +2,7 @@ name: Keep Render Alive
 
 on:
   schedule:
-    - cron: '2-59/10 * * * *'
+    - cron: '17,47 * * * *'
   workflow_dispatch:
 
 jobs:
@@ -28,12 +28,21 @@ jobs:
           cat <<'EOF' > /tmp/pw/ping.cjs
           const { chromium } = require('/tmp/pw/node_modules/playwright');
 
+          const TARGET_URL = 'https://job-hunter-uv8p.onrender.com/api/health';
+          const MAX_ATTEMPTS = 3;
+          const ATTEMPT_TIMEOUT_MS = 75000;
+          const CF_WAIT_MS = 4000;
+          const RETRY_BACKOFF_MS = 10000;
+
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
           (async () => {
-            const targetUrl = 'https://job-hunter-uv8p.onrender.com/api/health';
             const browser = await chromium.launch({
               headless: true,
               args: ['--no-sandbox', '--disable-setuid-sandbox'],
             });
+
+            let succeeded = false;
 
             try {
               const context = await browser.newContext({
@@ -43,30 +52,60 @@ jobs:
               });
               const page = await context.newPage();
 
-              let latestStatus = null;
-              page.on('response', (res) => {
-                if (res.url().includes('/api/health')) {
-                  latestStatus = res.status();
+              for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+                let latestStatus = null;
+                const onResponse = (res) => {
+                  if (res.url().includes('/api/health')) {
+                    latestStatus = res.status();
+                  }
+                };
+                page.on('response', onResponse);
+
+                try {
+                  console.log(`Attempt ${attempt}/${MAX_ATTEMPTS}: navigating to ${TARGET_URL}`);
+                  const response = await page.goto(TARGET_URL, {
+                    waitUntil: 'domcontentloaded',
+                    timeout: ATTEMPT_TIMEOUT_MS,
+                  });
+
+                  await page.waitForTimeout(CF_WAIT_MS);
+
+                  const status = latestStatus ?? (response ? response.status() : 0);
+                  const bodyText = await page.evaluate(
+                    () => document.body?.innerText || document.documentElement?.textContent || ''
+                  );
+
+                  console.log(`Attempt ${attempt} HTTP Status:`, status);
+                  console.log(`Attempt ${attempt} Response Body (first 300 chars):`, bodyText.slice(0, 300));
+
+                  if (status === 200 && bodyText.includes('ok')) {
+                    succeeded = true;
+                    break;
+                  }
+
+                  console.warn(`Attempt ${attempt} did not return HTTP 200 with "ok" in body.`);
+                } catch (err) {
+                  console.warn(`Attempt ${attempt} error:`, err.message);
+                } finally {
+                  page.off('response', onResponse);
                 }
-              });
 
-              const response = await page.goto(targetUrl, {
-                waitUntil: 'domcontentloaded',
-                timeout: 60000,
-              });
-
-              await page.waitForTimeout(3000);
-
-              const status = latestStatus ?? (response ? response.status() : 0);
-              const rawText = await page.evaluate(
-                () => document.body?.innerText || document.documentElement?.textContent || ''
-              );
-
-              console.log('HTTP Status:', status);
-              console.log('Response Body (first 300 chars):', rawText.slice(0, 300));
+                if (attempt < MAX_ATTEMPTS) {
+                  console.log(`Waiting ${RETRY_BACKOFF_MS / 1000}s before retry...`);
+                  await sleep(RETRY_BACKOFF_MS);
+                }
+              }
             } finally {
               await browser.close();
             }
+
+            if (!succeeded) {
+              console.error('All health check attempts failed.');
+              process.exit(1);
+            }
+
+            console.log('Health check succeeded.');
+            process.exit(0);
           })();
           EOF
           NODE_PATH=/tmp/pw/node_modules node /tmp/pw/ping.cjs
