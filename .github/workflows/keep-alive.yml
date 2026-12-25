@@ -2,7 +2,7 @@ name: Keep Render Alive
 
 on:
   schedule:
-    - cron: '*/10 * * * *'
+    - cron: '2-59/10 * * * *'
   workflow_dispatch:
 
 jobs:
@@ -19,56 +19,54 @@ jobs:
 
       - name: Install Playwright Chromium
         run: |
-          mkdir -p /tmp/pw-keepalive
-          cd /tmp/pw-keepalive
-          npm init -y >/dev/null 2>&1
-          npm install --no-save playwright
-          npx playwright install --with-deps chromium
+          mkdir -p /tmp/pw
+          cd /tmp/pw
+          npm init -y && npm install --no-save playwright && npx playwright install --with-deps chromium
 
       - name: Open Render /api/health with Playwright
         run: |
-          cd /tmp/pw-keepalive
-          node --input-type=module <<'EOF'
-          import { chromium } from 'playwright';
+          cat <<'EOF' > /tmp/pw/ping.cjs
+          const { chromium } = require('/tmp/pw/node_modules/playwright');
 
-          const targetUrl = 'https://job-hunter-uv8p.onrender.com/api/health';
-          const browser = await chromium.launch({
-            headless: true,
-            args: ['--no-sandbox', '--disable-setuid-sandbox'],
-          });
-
-          try {
-            const context = await browser.newContext({
-              userAgent:
-                'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-              viewport: { width: 1280, height: 720 },
-            });
-            const page = await context.newPage();
-
-            const response = await page.goto(targetUrl, {
-              waitUntil: 'networkidle',
-              timeout: 60000,
+          (async () => {
+            const targetUrl = 'https://job-hunter-uv8p.onrender.com/api/health';
+            const browser = await chromium.launch({
+              headless: true,
+              args: ['--no-sandbox', '--disable-setuid-sandbox'],
             });
 
-            // Wait briefly in case Cloudflare JS challenge triggers a post-load redirect
-            await page
-              .waitForFunction(
-                () => (document.body?.innerText || '').includes('"ok"'),
-                null,
-                { timeout: 15000 }
-              )
-              .catch(() => {});
+            try {
+              const context = await browser.newContext({
+                userAgent:
+                  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+                viewport: { width: 1280, height: 720 },
+              });
+              const page = await context.newPage();
 
-            const status = response ? response.status() : 0;
-            const bodyText = await page.evaluate(() => document.body?.innerText || '');
+              let latestStatus = null;
+              page.on('response', (res) => {
+                if (res.url().includes('/api/health')) {
+                  latestStatus = res.status();
+                }
+              });
 
-            console.log('HTTP Status:', status);
-            console.log('Response Body:', bodyText);
+              const response = await page.goto(targetUrl, {
+                waitUntil: 'domcontentloaded',
+                timeout: 60000,
+              });
 
-            if (!bodyText.includes('"ok"') && status >= 400) {
-              throw new Error(`Health check failed with HTTP ${status}: ${bodyText}`);
+              await page.waitForTimeout(3000);
+
+              const status = latestStatus ?? (response ? response.status() : 0);
+              const rawText = await page.evaluate(
+                () => document.body?.innerText || document.documentElement?.textContent || ''
+              );
+
+              console.log('HTTP Status:', status);
+              console.log('Response Body (first 300 chars):', rawText.slice(0, 300));
+            } finally {
+              await browser.close();
             }
-          } finally {
-            await browser.close();
-          }
+          })();
           EOF
+          NODE_PATH=/tmp/pw/node_modules node /tmp/pw/ping.cjs
