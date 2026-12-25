@@ -67,6 +67,8 @@ const els = {
   srcIndeed: document.getElementById('src-indeed'),
   srcIndiaBoards: document.getElementById('src-india-boards'),
   srcWalkIns: document.getElementById('src-walkins'),
+  srcWellfound: document.getElementById('src-wellfound'),
+  srcCareerlift: document.getElementById('src-careerlift'),
   srcNaukri: document.getElementById('src-naukri'),
   searchStatus: document.getElementById('search-status'),
   btnSearch: document.getElementById('btn-search'),
@@ -684,6 +686,8 @@ async function runSearch() {
     indeedIndia: Boolean(els.srcIndeed?.checked),
     indiaTechBoards: Boolean(els.srcIndiaBoards?.checked),
     walkIns: Boolean(els.srcWalkIns?.checked),
+    wellfound: Boolean(els.srcWellfound?.checked),
+    careerlift: Boolean(els.srcCareerlift?.checked),
     naukri: Boolean(els.srcNaukri?.checked),
   };
 
@@ -693,6 +697,8 @@ async function runSearch() {
     !sources.indeedIndia &&
     !sources.indiaTechBoards &&
     !sources.walkIns &&
+    !sources.wellfound &&
+    !sources.careerlift &&
     !sources.naukri
   ) {
     showToast('Select at least one India job source checkbox.', 'error');

@@ -5,8 +5,10 @@ import {
   getPersistentChromiumContext,
   isCloudEnvironment,
 } from './browserHelper.js';
+import { searchWellfound } from './wellfound.js';
+import { searchCareerlift } from './careerlift.js';
 
-const DEFAULT_USER_AGENT =
+export const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 async function fetchPageHtml(url, timeoutMs = 15000) {
@@ -54,7 +56,7 @@ const SEMI_TECH_PATTERNS = [
   /business\s+analyst/i,
 ];
 
-const NON_TECH_TITLE_PATTERNS = [
+export const NON_TECH_TITLE_PATTERNS = [
   /\boffice\s+assistant\b/i,
   /\bvirtual\s+assistant\b/i,
   /\bexecutive\s+assistant\b/i,
@@ -107,7 +109,7 @@ const TESTING_ROLE_OR_COMPANY_PATTERN =
 const FRESHER_TITLE_PATTERN =
   /\b(intern|internship|fresher|graduate|junior|jr\.?|entry[-\s]?level|trainee|get|0\s*[-–]\s*1\s*yrs?|2027|off[-\s]?campus|superset)\b/i;
 
-const SENIOR_TITLE_PATTERN =
+export const SENIOR_TITLE_PATTERN =
   /\b(senior|sr\.?|staff|principal|lead|manager|director|head\s+of|vp|architect)\b/i;
 
 const FRESHER_BODY_PATTERN =
@@ -331,7 +333,7 @@ export function compareJobsByPriority(a, b) {
   return String(b?.scrapedAt || '').localeCompare(String(a?.scrapedAt || ''));
 }
 
-function selectPrioritizedByTier(items, limit, getText = (x) => `${x.title || ''}\n${x.description || x.snippet || ''}`) {
+export function selectPrioritizedByTier(items, limit, getText = (x) => `${x.title || ''}\n${x.description || x.snippet || ''}`) {
   const t1 = [];
   const t2 = [];
   const t3 = [];
@@ -516,7 +518,7 @@ export function extractCompensationAndPPO(stipendText = '', description = '', ti
   };
 }
 
-function enrichJobMetadata(job) {
+export function enrichJobMetadata(job) {
   const comp = extractCompensationAndPPO(job.stipendOrSalary || job.stipend, job.description, job.title);
   const isDelhiNCR = isDelhiNcrLocation(job.location, `${job.title}\n${job.description}`);
   const skillTier = job.skillTier || classifySkillTierHeuristic(job.title, job.description);
@@ -551,6 +553,7 @@ export function isIndiaLocation(jobLocation = '', source = '', titleOrDesc = '')
     'Indeed India',
     'Cutshort',
     'Superset / Off-Campus',
+    'careerlift',
   ].includes(source);
 
   if (INDIA_CITY_OR_COUNTRY_PATTERN.test(loc)) {
@@ -763,7 +766,7 @@ export function htmlToPlainText(html = '') {
     .trim();
 }
 
-function extractBatchEligibility(text = '') {
+export function extractBatchEligibility(text = '') {
   const match = String(text).match(
     /(?:batch|passing\s*out|graduates?|eligible)[^.\n]{0,60}(202[4-9](?:\s*[,/&\-–]\s*202[4-9])*)/i
   );
@@ -774,7 +777,7 @@ function extractBatchEligibility(text = '') {
   return 'Not specified';
 }
 
-function extractDeadline(text = '') {
+export function extractDeadline(text = '') {
   const match = String(text).match(
     /(?:last\s+date|deadline|apply\s+(?:before|by)|closing\s+date)\s*[:\-–]?\s*([A-Za-z0-9,\-\/\s]{4,28})/i
   );
@@ -2612,6 +2615,16 @@ export async function searchIndeedIndia({
  * On cloud/Render (Linux or RENDER=true), runs 100% via lightweight HTTP fetch() + cheerio
  * without launching Playwright Chromium (staying well under Render Free's 512 MB RAM cap).
  */
+function withPortalTimeout(promise, timeoutMs, portalLabel) {
+  let timerId;
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(() => {
+      reject(new Error(`${portalLabel} timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timerId));
+}
+
 export async function searchJobs({
   query = 'Software Engineer Intern 2027',
   location = 'All India',
@@ -2622,6 +2635,8 @@ export async function searchJobs({
     indeedIndia: true,
     indiaTechBoards: true,
     walkIns: true,
+    wellfound: true,
+    careerlift: true,
     naukri: false,
   },
   existingJobs = [],
@@ -2636,6 +2651,8 @@ export async function searchJobs({
   const useIndeedIndia = sources?.indeedIndia !== false;
   const useIndiaBoards = sources?.indiaTechBoards !== false && sources?.remoteBoards !== false;
   const useWalkIns = sources?.walkIns !== false;
+  const useWellfound = sources?.wellfound !== false;
+  const useCareerlift = sources?.careerlift !== false;
   const useNaukri = Boolean(sources?.naukri);
 
   const collected = [];
@@ -2721,6 +2738,55 @@ export async function searchJobs({
       }
     }
 
+    if (useWellfound) {
+      try {
+        const res = await withPortalTimeout(
+          searchWellfound({
+            query: techQuery,
+            location,
+            limit: perSourceCap,
+            existingJobs,
+            timeoutMs: 15000,
+          }),
+          15000,
+          'Wellfound'
+        );
+        collected.push(...res.jobs);
+        sourceCounts.wellfound = {
+          raw: res.rawCount,
+          filtered: res.jobs.length,
+          blocked: res.blockedCount || 0,
+        };
+      } catch (err) {
+        console.warn(`[Scraper][Wellfound] Skipped after error/timeout: ${err.message}`);
+        warnings.push(`Wellfound fetch failed: ${err.message}`);
+      }
+    }
+
+    if (useCareerlift) {
+      try {
+        const res = await withPortalTimeout(
+          searchCareerlift({
+            query: techQuery,
+            location,
+            limit: perSourceCap,
+            existingJobs,
+            timeoutMs: 15000,
+          }),
+          15000,
+          'Careerlift'
+        );
+        collected.push(...res.jobs);
+        sourceCounts.careerlift = {
+          raw: res.rawCount,
+          filtered: res.jobs.length,
+        };
+      } catch (err) {
+        console.warn(`[Scraper][Careerlift] Skipped after error/timeout: ${err.message}`);
+        warnings.push(`Careerlift fetch failed: ${err.message}`);
+      }
+    }
+
     if (useNaukri) {
       try {
         const res = await searchNaukri({
@@ -2768,7 +2834,7 @@ export async function searchJobs({
       }
       if (job.source === 'Superset' || String(job.source || '').startsWith('Off-Campus')) {
         techScore += 4;
-      } else if (['Internshala', 'Indeed India', 'Naukri'].includes(job.source)) {
+      } else if (['Internshala', 'Indeed India', 'Naukri', 'wellfound', 'careerlift'].includes(job.source)) {
         techScore += 2;
       }
 
